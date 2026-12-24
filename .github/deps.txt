@@ -1,0 +1,6 @@
+# The libraries this one needs, in dependency order: name, tag, and public or private.
+liballocator v1.2.0 public
+libadamw v2.0.0 public
+liblogger v1.0.0 public
+libprng v2.1.0 public tests
+libtest v1.2.0 public tests
