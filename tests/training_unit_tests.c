@@ -575,6 +575,63 @@ static int check_step_without_gradient(void) {
 }
 
 /**
+ * Checks that a step with a gradient asked for but not added is refused.
+ *
+ * The second example's gradient is written into the buffer and left there.
+ * The step is refused and the parameters keep their bits, the gradient is
+ * then added, and the step gives the result of both examples together.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_step_with_unadded_gradient(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  double parameters[] = {1.0, -2.0};
+  const double original[] = {1.0, -2.0};
+  double expected[] = {1.0, -2.0};
+  double first_moment[] = {0.0, 0.0};
+  double second_moment[] = {0.0, 0.0};
+  double sum[] = {0.0, 0.0};
+  struct reference_group group = {.parameters = expected, .first_moment = first_moment, .second_moment = second_moment, .sum = sum, .parameter_count = 2, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .step_count = 0};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  int status = training_add(training, parameters, 2, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts one group");
+  }
+  const double first_gradient[] = {0.5, -0.25};
+  const double second_gradient[] = {-1.0, 0.75};
+  status = write_gradient(training, 0, first_gradient, 2);
+  int failures = unit_test_report("training_add_gradients()", status == 0, "it adds the first example");
+  double *buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", buffer != NULL, "it gives the buffer for the second example");
+  if (buffer != NULL) {
+    buffer[0] = second_gradient[0];
+    buffer[1] = second_gradient[1];
+  }
+  int training_step_result = training_step(training, 2.0);
+  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step with a gradient asked for but not added");
+  failures += unit_test_identical("training_step()", parameters, original, 2);
+  int training_add_gradients_result = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 0, "it adds the waiting gradient");
+  training_step_result = training_step(training, 2.0);
+  failures += unit_test_report("training_step()", training_step_result == 0, "it steps once the gradient is added");
+  sum[0] = first_gradient[0] + second_gradient[0];
+  sum[1] = first_gradient[1] + second_gradient[1];
+  reference_step_group(&group, TRAINING_TEST_LEARNING_RATE, 2.0);
+  failures += unit_test_array("training: the step uses both examples", parameters, expected, 2, TRAINING_TEST_TOLERANCE);
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
  * One divisor that `training_step()` must refuse.
  */
 struct refused_divisor_row {
@@ -1191,6 +1248,9 @@ int run_training_unit_tests(void) {
     failures = failures + 1;
   }
   if (check_step_without_gradient() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_step_with_unadded_gradient() == EXIT_FAILURE) {
     failures = failures + 1;
   }
   if (check_step_divisor() == EXIT_FAILURE) {

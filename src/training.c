@@ -194,6 +194,24 @@ static int training_all_groups_have_gradient(const struct training *training) {
 }
 
 /**
+ * Tell whether any group's gradient was made fresh and not added yet.
+ *
+ * @param const struct training *training
+ *   The training.
+ *
+ * @return int
+ *   1 when a gradient is waiting, otherwise 0.
+ */
+static int training_any_gradient_waiting(const struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    if (training->groups[i].gradient_ready != 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/**
  * Allocate the workspace of one group: its sum, its gradient buffer, and its
  * AdamW state, all at their start values.
  *
@@ -426,9 +444,13 @@ int training_step(struct training *training, double divisor) {
   if (training_all_groups_have_gradient(training) == 0) {
     return 1;
   }
+  if (training_any_gradient_waiting(training) != 0) {
+    return 1;
+  }
 
   // Step the groups in the order added: divide the sum, take the AdamW
-  // step, then zero the sum for the next batch.
+  // step, then zero the sum for the next batch. Every gradient_ready flag
+  // is already 0: a fresh gradient would have been refused above.
   for (size_t i = 0; i < training->group_count; i++) {
     struct training_group *group = &training->groups[i];
     for (int j = 0; j < group->parameter_count; j++) {
@@ -440,7 +462,6 @@ int training_step(struct training *training, double divisor) {
     }
     training_zero_array(group->gradient_sum, group->parameter_count);
     group->has_gradient = 0;
-    group->gradient_ready = 0;
   }
   return 0;
 }

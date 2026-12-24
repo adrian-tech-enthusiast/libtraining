@@ -20,9 +20,10 @@ same parameters bit for bit. In development, with no release yet.
   own one-example gradient buffer and its own AdamW state, cleared, added,
   divided and stepped in the same order, every batch.
 - **Refusals with their reason in the return value:** a group without
-  parameters, a second start, a step without a gradient, a gradient added
-  twice, and a divisor that is 0, negative or not finite are all refused,
-  and a refused step changes nothing.
+  parameters, a second start, a step without a gradient, a gradient asked
+  for but not added, a gradient added twice, and a divisor that is 0,
+  negative or not finite are all refused, and a refused step changes
+  nothing.
 - **Repeatable:** groups step in the order they were added and examples are
   summed in the order they come, so two runs over the same input give the
   same bits.

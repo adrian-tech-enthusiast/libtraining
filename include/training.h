@@ -148,7 +148,8 @@ int training_start(struct training *training);
  * The caller fills every value of the buffer, then calls
  * `training_add_gradients()` for the group. A call makes the buffer fresh:
  * the next `training_add_gradients()` may consume it once, and a second
- * `training_add_gradients()` without a new call here is refused. The buffer
+ * `training_add_gradients()` without a new call here is refused.
+ * `training_step()` refuses until the gradient is added. The buffer
  * starts at zero from `training_start()` and is not zeroed again by this
  * call, so the caller must write every value.
  *
@@ -201,17 +202,13 @@ int training_add_gradients(struct training *training, int group_index);
  *
  * @return int
  *   0 on success, 1 when `training` is NULL, the training is not started,
- *   `divisor` is not finite or is 0 or negative, or a group has no gradient
- *   in the current batch. A refusal before the stepping loop changes
- *   nothing. The step itself calls `adamw_step()` only after the divisor
- *   and every group's gradient have been checked, and `adamw_step()`
- *   refuses only on a NULL pointer, which `training_start()` has already
- *   allocated for every group, so a refusal inside the loop cannot happen
- *   in practice; if it somehow does, the loop stops at once, groups
- *   already stepped stay stepped with zeroed sums, the refusing group's sum
- *   stays divided and its gradient flag stays set, later groups are
- *   untouched, and the caller must destroy the training rather than retry
- *   the step.
+ *   `divisor` is not finite or is 0 or negative, a group has no gradient in
+ *   the current batch, or a group's gradient was made fresh by
+ *   `training_gradient()` and not added with `training_add_gradients()`.
+ *   A refusal before the stepping loop changes nothing, and the caller can
+ *   still add a waiting gradient and step again. If `adamw_step()` refuses,
+ *   the groups before it are already stepped, and the training has to be
+ *   destroyed.
  *
  * @see https://arxiv.org/abs/1711.05101
  *   Loshchilov and Hutter, 2019, algorithm 2.
