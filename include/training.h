@@ -203,10 +203,11 @@ int training_add_gradients(struct training *training, int group_index);
  *   0 on success, 1 when `training` is NULL, the training is not started,
  *   `divisor` is not finite or is 0 or negative, or a group has no gradient
  *   in the current batch. A refusal before the stepping loop changes
- *   nothing. The step itself calls `adamw_step()` only after every group's
- *   parameters, sum and state have been checked for NULL, and `adamw_step()`
- *   refuses only on a NULL pointer, so a refusal inside the loop cannot
- *   happen in practice; if it somehow does, the loop stops at once, groups
+ *   nothing. The step itself calls `adamw_step()` only after the divisor
+ *   and every group's gradient have been checked, and `adamw_step()`
+ *   refuses only on a NULL pointer, which `training_start()` has already
+ *   allocated for every group, so a refusal inside the loop cannot happen
+ *   in practice; if it somehow does, the loop stops at once, groups
  *   already stepped stay stepped with zeroed sums, the refusing group's sum
  *   stays divided and its gradient flag stays set, later groups are
  *   untouched, and the caller must destroy the training rather than retry

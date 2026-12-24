@@ -158,6 +158,9 @@ static void reference_step_group(struct reference_group *group, double learning_
     double adam_step = learning_rate * corrected_first / (sqrt(corrected_second) + ADAMW_EPSILON);
     group->parameters[i] = group->parameters[i] * decay_factor - adam_step;
   }
+
+  // The sum is spent: zero it for the next batch, as the training does.
+  zero_array(group->sum, group->parameter_count);
 }
 
 /**
@@ -231,6 +234,7 @@ static int check_create_validation(void) {
   const struct refused_settings_row rows[] = {
     {"a learning rate of 0", 0.0, TRAINING_TEST_WEIGHT_DECAY},
     {"a negative learning rate", -0.1, TRAINING_TEST_WEIGHT_DECAY},
+    {"a negative weight decay", TRAINING_TEST_LEARNING_RATE, -0.01},
     {"a weight decay of minus infinity", TRAINING_TEST_LEARNING_RATE, -INFINITY},
     {"a learning rate that is not a number", NAN, TRAINING_TEST_WEIGHT_DECAY},
     {"a weight decay that is not a number", TRAINING_TEST_LEARNING_RATE, NAN},
@@ -316,9 +320,10 @@ static int check_add_total_overflow(void) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
   double parameters[] = {1.0};
+  double other_parameters[] = {2.0};
   int status = training_add(training, parameters, INT_MAX, 1);
   int failures = unit_test_report("training_add()", status == 0, "it accepts a group of INT_MAX values");
-  status = training_add(training, parameters, 1, 1);
+  status = training_add(training, other_parameters, 1, 1);
   failures += unit_test_report("training_add()", status == 1, "it refuses a total past INT_MAX");
   const int total = training_count_parameters(training);
   failures += unit_test_value("training_count_parameters()", (double)total, (double)INT_MAX, 0.0);
@@ -348,16 +353,18 @@ static int check_count_parameters(void) {
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0, -1.0, 0.5};
   double third_parameters[] = {4.0};
+  double fourth_parameters[] = {5.0, -3.0};
   int status = training_add(training, first_parameters, 2, 1);
   status += training_add(training, second_parameters, 3, 0);
   status += training_add(training, third_parameters, 1, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts three groups");
+  status += training_add(training, fourth_parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts four groups");
   parameter_count = training_count_parameters(training);
-  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 6.0, 0.0);
+  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 8.0, 0.0);
   status = training_start(training);
   failures += unit_test_report("training_start()", status == 0, "it starts");
   parameter_count = training_count_parameters(training);
-  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 6.0, 0.0);
+  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 8.0, 0.0);
   training_destroy(training);
   if (failures > 0) {
     return EXIT_FAILURE;
@@ -420,6 +427,8 @@ static int check_before_start(void) {
   failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it gives no buffer for no training");
   int training_add_gradients_result = training_add_gradients(training, 0);
   failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient before the start");
+  training_add_gradients_result = training_add_gradients(NULL, 0);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient for no training");
   int training_step_result = training_step(training, 1.0);
   failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step before the start");
   training_destroy(training);
@@ -624,9 +633,9 @@ static int check_step_divisor(void) {
     failures += unit_test_report("training_step() refuses", training_step_result == 1, rows[i].name);
     failures += unit_test_identical("training_step()", parameters, original, 2);
   }
-  training_step_result = training_step(NULL, 1.0);
-  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses no training");
-  training_step_result = training_step(training, 1.0);
+  int null_result = training_step(NULL, 1.0);
+  failures += unit_test_report("training_step()", null_result == 1, "it refuses no training");
+  int training_step_result = training_step(training, 1.0);
   failures += unit_test_report("training_step()", training_step_result == 0, "it steps with a divisor of 1");
   training_destroy(training);
   if (failures > 0) {

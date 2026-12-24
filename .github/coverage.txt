@@ -1,0 +1,6 @@
+# The lines and branches that no test runs; c-library-ci's README explains the check.
+# <file> | <function> | <the line's text> | <the reason>
+src/training.c | training_add | if (new_capacity < training->group_capacity) { | doubling a size_t capacity can only wrap after more than SIZE_MAX / 2 groups, which no program can add
+src/training.c | training_add | return 1; | reached only by the capacity doubling wrapping, which no program can add enough groups to cause
+src/training.c | training_step | if (status != 0) { | training_start() has allocated every group's state and parameters, and adamw_step() refuses only on a NULL pointer, so it cannot refuse here
+src/training.c | training_step | return 1; | reached only when adamw_step() refuses, which training_start() has already made impossible for every group
