@@ -1,0 +1,1205 @@
+#include <limits.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <adamw.h>
+#include <prng.h>
+#include <test.h>
+#include "../include/training.h"
+#include "training_unit_tests.h"
+
+/**
+ * The tolerance of the known-answer checks: the reference computes the AdamW
+ * update in its own order, so it agrees within this, and no looser.
+ */
+#define TRAINING_TEST_TOLERANCE 1e-12
+
+/**
+ * The learning rate of the checks.
+ */
+#define TRAINING_TEST_LEARNING_RATE 0.1
+
+/**
+ * The weight decay of the checks.
+ */
+#define TRAINING_TEST_WEIGHT_DECAY 0.01
+
+/**
+ * A value no expected result holds: buffers the code writes start with it, so
+ * a write that goes to the wrong place leaves it behind and fails the check.
+ */
+#define TRAINING_TEST_SENTINEL 99.0
+
+/**
+ * The fixed seed of the random checks, so a failure comes back when re-run.
+ */
+#define TRAINING_TEST_SEED 20261224ULL
+
+/**
+ * One group of the independent reference: its own moments, sum and expected
+ * parameters, worked out from the AdamW formulas without calling the
+ * libraries under test.
+ */
+struct reference_group {
+
+  /**
+   * The expected parameters, stepped in place by the reference only.
+   *
+   * @var double *parameters.
+   */
+  double *parameters;
+
+  /**
+   * The first moment, one value per parameter.
+   *
+   * @var double *first_moment.
+   */
+  double *first_moment;
+
+  /**
+   * The second moment, one value per parameter.
+   *
+   * @var double *second_moment.
+   */
+  double *second_moment;
+
+  /**
+   * The gradient sum of the current batch, divided by the step.
+   *
+   * @var double *sum.
+   */
+  double *sum;
+
+  /**
+   * The number of parameter values.
+   *
+   * @var int parameter_count.
+   */
+  int parameter_count;
+
+  /**
+   * The weight decay of the group: the settings' value, or 0.
+   *
+   * @var double weight_decay.
+   */
+  double weight_decay;
+
+  /**
+   * The number of steps taken, counted from one at the first step.
+   *
+   * @var int64_t step_count.
+   */
+  int64_t step_count;
+};
+
+/**
+ * Fill an array with the sentinel value.
+ *
+ * @param double *values
+ *   The array to fill.
+ * @param int count
+ *   How many values it holds.
+ */
+static void fill_with_sentinel(double *values, int count) {
+  // The sentinel holds no expected result, so an untouched value shows.
+  for (int i = 0; i < count; i++) {
+    values[i] = TRAINING_TEST_SENTINEL;
+  }
+}
+
+/**
+ * Set every value of an array to zero.
+ *
+ * @param double *values
+ *   The array to clear.
+ * @param int count
+ *   How many values it holds.
+ */
+static void zero_array(double *values, int count) {
+  for (int i = 0; i < count; i++) {
+    values[i] = 0.0;
+  }
+}
+
+/**
+ * Take one AdamW step of the reference over one group.
+ *
+ * The sum is divided by `divisor` first, then the two moments join the mean
+ * gradient, the bias correction divides them back to the gradient's scale,
+ * and the decay and the Adam step move the parameters, in the order of
+ * algorithm 2 of Loshchilov and Hutter.
+ *
+ * @param struct reference_group *group
+ *   The group to step.
+ * @param double learning_rate
+ *   The learning rate of the step.
+ * @param double divisor
+ *   What the group's sum is divided by.
+ */
+static void reference_step_group(struct reference_group *group, double learning_rate, double divisor) {
+  // Divide the batch sum, then count this step from one.
+  for (int i = 0; i < group->parameter_count; i++) {
+    group->sum[i] = group->sum[i] / divisor;
+  }
+  group->step_count = group->step_count + 1;
+  double step_number = (double)group->step_count;
+  double first_correction = 1.0 - pow(ADAMW_BETA1, step_number);
+  double second_correction = 1.0 - pow(ADAMW_BETA2, step_number);
+  double decay_factor = 1.0 - learning_rate * group->weight_decay;
+
+  // Update every parameter from its mean gradient.
+  for (int i = 0; i < group->parameter_count; i++) {
+    double gradient = group->sum[i];
+    group->first_moment[i] = ADAMW_BETA1 * group->first_moment[i] + (1.0 - ADAMW_BETA1) * gradient;
+    group->second_moment[i] = ADAMW_BETA2 * group->second_moment[i] + (1.0 - ADAMW_BETA2) * gradient * gradient;
+    double corrected_first = group->first_moment[i] / first_correction;
+    double corrected_second = group->second_moment[i] / second_correction;
+    double adam_step = learning_rate * corrected_first / (sqrt(corrected_second) + ADAMW_EPSILON);
+    group->parameters[i] = group->parameters[i] * decay_factor - adam_step;
+  }
+}
+
+/**
+ * Write one example's gradient into a group's buffer and add it.
+ *
+ * The buffer is filled with the sentinel first, so a value the caller forgot
+ * would show up in the sum instead of passing by luck.
+ *
+ * @param struct training *training
+ *   The training, started.
+ * @param int group_index
+ *   The group, counted from 0.
+ * @param const double *values
+ *   The gradient of one example.
+ * @param int count
+ *   How many values the group holds.
+ *
+ * @return int
+ *   0 on success, 1 when the buffer is NULL or the add is refused.
+ */
+static int write_gradient(struct training *training, int group_index, const double *values, int count) {
+  double *gradient = training_gradient(training, group_index);
+  if (gradient == NULL) {
+    return 1;
+  }
+  fill_with_sentinel(gradient, count);
+  for (int i = 0; i < count; i++) {
+    gradient[i] = values[i];
+  }
+  return training_add_gradients(training, group_index);
+}
+
+/**
+ * One settings value that `training_create()` must refuse.
+ */
+struct refused_settings_row {
+
+  /**
+   * What is wrong with the call, said in plain words.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * The learning rate of the call.
+   *
+   * @var double learning_rate.
+   */
+  double learning_rate;
+
+  /**
+   * The weight decay of the call.
+   *
+   * @var double weight_decay.
+   */
+  double weight_decay;
+};
+
+/**
+ * Checks that `training_create()` refuses bad settings and accepts good ones.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_create_validation(void) {
+  int failures = 0;
+  struct training *refused = training_create(NULL);
+  failures += unit_test_report("training_create()", refused == NULL, "it refuses no settings");
+  training_destroy(refused);
+  const struct refused_settings_row rows[] = {
+    {"a learning rate of 0", 0.0, TRAINING_TEST_WEIGHT_DECAY},
+    {"a negative learning rate", -0.1, TRAINING_TEST_WEIGHT_DECAY},
+    {"a weight decay of minus infinity", TRAINING_TEST_LEARNING_RATE, -INFINITY},
+    {"a learning rate that is not a number", NAN, TRAINING_TEST_WEIGHT_DECAY},
+    {"a weight decay that is not a number", TRAINING_TEST_LEARNING_RATE, NAN},
+    {"an infinite learning rate", INFINITY, TRAINING_TEST_WEIGHT_DECAY},
+    {"an infinite weight decay", TRAINING_TEST_LEARNING_RATE, INFINITY},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    const struct training_settings settings = {.learning_rate = rows[i].learning_rate, .weight_decay = rows[i].weight_decay};
+    struct training *training = training_create(&settings);
+    const int is_refused = (training == NULL);
+    training_destroy(training);
+    failures += unit_test_report("training_create() refuses", is_refused, rows[i].name);
+  }
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  failures += unit_test_report("training_create()", training != NULL, "it accepts finite, positive values");
+  training_destroy(training);
+  training_destroy(NULL);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks the refusals of `training_add()` and the order after a start.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_add_validation(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0};
+  int failures = 0;
+  int status = training_add(NULL, first_parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses no training");
+  status = training_add(training, NULL, 2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses no parameters");
+  status = training_add(training, first_parameters, 0, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a count of 0");
+  status = training_add(training, first_parameters, -2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a negative count");
+  status = training_add(training, first_parameters, 2, 2);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a decay flag of 2");
+  status = training_add(training, first_parameters, 2, -1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a decay flag of -1");
+  status = training_add(training, first_parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts a first group");
+  status = training_add(training, first_parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses the same parameters twice");
+  status = training_add(training, second_parameters, 1, 0);
+  failures += unit_test_report("training_add()", status == 0, "it accepts a second group");
+  status = training_start(training);
+  failures += unit_test_report("training_start()", status == 0, "it starts with two groups");
+  double late_parameters[] = {4.0};
+  status = training_add(training, late_parameters, 1, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a group after the start");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks that a total past `INT_MAX` is refused.
+ *
+ * `training_add()` only stores the descriptor, so a group of `INT_MAX`
+ * values needs no such array: the check works out the total only.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_add_total_overflow(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double parameters[] = {1.0};
+  int status = training_add(training, parameters, INT_MAX, 1);
+  int failures = unit_test_report("training_add()", status == 0, "it accepts a group of INT_MAX values");
+  status = training_add(training, parameters, 1, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a total past INT_MAX");
+  const int total = training_count_parameters(training);
+  failures += unit_test_value("training_count_parameters()", (double)total, (double)INT_MAX, 0.0);
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks the count of parameters, before and after the start.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_count_parameters(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  int parameter_count = training_count_parameters(NULL);
+  int failures = unit_test_value("training_count_parameters()", (double)parameter_count, 0.0, 0.0);
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  parameter_count = training_count_parameters(training);
+  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 0.0, 0.0);
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double third_parameters[] = {4.0};
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 3, 0);
+  status += training_add(training, third_parameters, 1, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts three groups");
+  parameter_count = training_count_parameters(training);
+  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 6.0, 0.0);
+  status = training_start(training);
+  failures += unit_test_report("training_start()", status == 0, "it starts");
+  parameter_count = training_count_parameters(training);
+  failures += unit_test_value("training_count_parameters()", (double)parameter_count, 6.0, 0.0);
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks the refusals of `training_start()`.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_start_validation(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  int training_start_result = training_start(NULL);
+  int failures = unit_test_report("training_start()", training_start_result == 1, "it refuses no training");
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  training_start_result = training_start(training);
+  failures += unit_test_report("training_start()", training_start_result == 1, "it refuses a training with no groups");
+  double parameters[] = {1.0};
+  const int status = training_add(training, parameters, 1, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts one group");
+  training_start_result = training_start(training);
+  failures += unit_test_report("training_start()", training_start_result == 0, "it starts with one group");
+  training_start_result = training_start(training);
+  failures += unit_test_report("training_start()", training_start_result == 1, "it refuses a second start");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks that the batch calls are refused before the start.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_before_start(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double parameters[] = {1.0, -2.0};
+  const int status = training_add(training, parameters, 2, 1);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_add()", 0, "it accepts one group");
+  }
+  int failures = 0;
+  double *gradient_buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it gives no buffer before the start");
+  gradient_buffer = training_gradient(NULL, 0);
+  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it gives no buffer for no training");
+  int training_add_gradients_result = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient before the start");
+  int training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step before the start");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks the indexes of `training_gradient()` after the start.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_gradient_index(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0};
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 1, 0);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts two groups");
+  }
+  int failures = 0;
+  double *gradient_buffer = training_gradient(training, -1);
+  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it refuses a negative index");
+  gradient_buffer = training_gradient(training, 2);
+  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it refuses an index past the list");
+  double *first_buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", first_buffer != NULL, "it gives the first group's buffer");
+  double *second_buffer = training_gradient(training, 1);
+  failures += unit_test_report("training_gradient()", second_buffer != NULL, "it gives the second group's buffer");
+  failures += unit_test_report("training_gradient()", first_buffer != second_buffer, "each group has its own buffer");
+  double *again_buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", again_buffer == first_buffer, "the same group gives the same buffer");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks that one gradient can be added only once, until it is made fresh.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_gradient_single_use(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double parameters[] = {1.0, -2.0};
+  int status = training_add(training, parameters, 2, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts one group");
+  }
+  int failures = 0;
+  int training_add_gradients_result = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient that was not made fresh");
+  training_add_gradients_result = training_add_gradients(training, -1);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a negative index");
+  training_add_gradients_result = training_add_gradients(training, 1);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses an index past the list");
+  const double gradient[] = {0.5, -0.25};
+  status = write_gradient(training, 0, gradient, 2);
+  failures += unit_test_report("training_add_gradients()", status == 0, "it adds a fresh gradient");
+  training_add_gradients_result = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses the same gradient twice");
+  double *buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", buffer != NULL, "it makes the gradient fresh again");
+  if (buffer != NULL) {
+    buffer[0] = 0.5;
+    buffer[1] = -0.25;
+  }
+  training_add_gradients_result = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 0, "it adds the fresh gradient");
+  int training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 0, "it steps after a gradient");
+  training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step without a new gradient");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Checks that a refused step leaves the parameters untouched.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_step_without_gradient(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  const double first_original[] = {1.0, -2.0};
+  const double second_original[] = {3.0, -1.0, 0.5};
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 3, 0);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts two groups");
+  }
+  int failures = 0;
+  int training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step with no gradient");
+  failures += unit_test_identical("training_step()", first_parameters, first_original, 2);
+  failures += unit_test_identical("training_step()", second_parameters, second_original, 3);
+  const double first_gradient[] = {0.5, -0.25};
+  status = write_gradient(training, 0, first_gradient, 2);
+  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the first group's gradient");
+  training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step while a group has no gradient");
+  failures += unit_test_identical("training_step()", first_parameters, first_original, 2);
+  const double second_gradient[] = {0.25, -1.0, 0.75};
+  status = write_gradient(training, 1, second_gradient, 3);
+  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the second group's gradient");
+  training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 0, "it steps once every group has a gradient");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * One divisor that `training_step()` must refuse.
+ */
+struct refused_divisor_row {
+
+  /**
+   * What is wrong with the divisor, said in plain words.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * The divisor of the call.
+   *
+   * @var double divisor.
+   */
+  double divisor;
+};
+
+/**
+ * Checks the refusals of the divisor of `training_step()`.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_step_divisor(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double parameters[] = {1.0, -2.0};
+  const double original[] = {1.0, -2.0};
+  int status = training_add(training, parameters, 2, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts one group");
+  }
+  const double gradient[] = {0.5, -0.25};
+  status = write_gradient(training, 0, gradient, 2);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("write_gradient()", 0, "it adds the gradient");
+  }
+  const struct refused_divisor_row rows[] = {
+    {"a divisor of 0", 0.0},
+    {"a negative divisor", -1.0},
+    {"a divisor that is not a number", NAN},
+    {"an infinite divisor", INFINITY},
+    {"a divisor of minus infinity", -INFINITY},
+  };
+  int failures = 0;
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    int training_step_result = training_step(training, rows[i].divisor);
+    failures += unit_test_report("training_step() refuses", training_step_result == 1, rows[i].name);
+    failures += unit_test_identical("training_step()", parameters, original, 2);
+  }
+  training_step_result = training_step(NULL, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 1, "it refuses no training");
+  training_step_result = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", training_step_result == 0, "it steps with a divisor of 1");
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Adds one batch of the known-answer check to both the training and the reference.
+ *
+ * The training gets each example's gradient through its buffer, and the
+ * reference sums the same gradients, so both see the same batch.
+ *
+ * @param struct training *training
+ *   The training, started.
+ * @param struct reference_group *groups
+ *   The reference groups, in the same order as the training's groups.
+ * @param const double *first_gradients
+ *   The gradients of the batch for the first group, one row per example.
+ * @param const double *second_gradients
+ *   The gradients of the batch for the second group, one row per example.
+ * @param int example_count
+ *   How many examples the batch has.
+ * @param int first_count
+ *   How many values the first group holds.
+ * @param int second_count
+ *   How many values the second group holds.
+ *
+ * @return int
+ *   0 when every add went through, 1 otherwise.
+ */
+static int add_known_answer_batch(struct training *training, struct reference_group *groups, const double *first_gradients, const double *second_gradients, int example_count, int first_count, int second_count) {
+  for (int example = 0; example < example_count; example++) {
+    double first_row[3];
+    double second_row[3];
+    for (int i = 0; i < first_count; i++) {
+      first_row[i] = first_gradients[example * first_count + i];
+    }
+    for (int i = 0; i < second_count; i++) {
+      second_row[i] = second_gradients[example * second_count + i];
+    }
+    int status = write_gradient(training, 0, first_row, first_count);
+    status += write_gradient(training, 1, second_row, second_count);
+    if (status != 0) {
+      return 1;
+    }
+    for (int i = 0; i < first_count; i++) {
+      groups[0].sum[i] = groups[0].sum[i] + first_row[i];
+    }
+    for (int i = 0; i < second_count; i++) {
+      groups[1].sum[i] = groups[1].sum[i] + second_row[i];
+    }
+  }
+  return 0;
+}
+
+/**
+ * The state of the known-answer check: the training and its reference.
+ */
+struct known_answer_fixture {
+
+  /**
+   * The training under test.
+   *
+   * @var struct training *training.
+   */
+  struct training *training;
+
+  /**
+   * The first group's parameters of the training.
+   *
+   * @var double *first_parameters.
+   */
+  double *first_parameters;
+
+  /**
+   * The second group's parameters of the training.
+   *
+   * @var double *second_parameters.
+   */
+  double *second_parameters;
+
+  /**
+   * The reference groups, in the same order as the training's groups.
+   *
+   * @var struct reference_group *groups.
+   */
+  struct reference_group *groups;
+};
+
+/**
+ * Create and start the known-answer fixture: sizes 2 with decay and 3 without.
+ *
+ * @param struct known_answer_fixture *fixture
+ *   Receives the training and keeps the caller's arrays.
+ * @param double *first_parameters
+ *   The first group's parameters, already at their initial values.
+ * @param double *second_parameters
+ *   The second group's parameters, already at their initial values.
+ * @param struct reference_group *groups
+ *   The reference groups, already pointing at the expected arrays.
+ *
+ * @return int
+ *   0 when the training is started, 1 otherwise.
+ */
+static int make_known_answer_fixture(struct known_answer_fixture *fixture, double *first_parameters, double *second_parameters, struct reference_group *groups) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return 1;
+  }
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 3, 0);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return 1;
+  }
+  fixture->training = training;
+  fixture->first_parameters = first_parameters;
+  fixture->second_parameters = second_parameters;
+  fixture->groups = groups;
+  return 0;
+}
+
+/**
+ * Add one known-answer batch, step both sides, and compare the parameters.
+ *
+ * @param struct known_answer_fixture *fixture
+ *   The training and its reference.
+ * @param const double *first_gradients
+ *   The batch's gradients for the first group, one row per example.
+ * @param const double *second_gradients
+ *   The batch's gradients for the second group, one row per example.
+ * @param int example_count
+ *   How many examples the batch has.
+ * @param double divisor
+ *   What each sum is divided by.
+ *
+ * @return int
+ *   The number of failed checks in this batch: 0 or 1.
+ */
+static int run_known_answer_batch(struct known_answer_fixture *fixture, const double *first_gradients, const double *second_gradients, int example_count, double divisor) {
+  int status = add_known_answer_batch(fixture->training, fixture->groups, first_gradients, second_gradients, example_count, 2, 3);
+  int failures = unit_test_report("add_known_answer_batch()", status == 0, "it adds the batch");
+  if (failures != 0) {
+    return failures;
+  }
+  status = training_step(fixture->training, divisor);
+  failures += unit_test_report("training_step()", status == 0, "it steps the batch");
+  reference_step_group(&fixture->groups[0], TRAINING_TEST_LEARNING_RATE, divisor);
+  reference_step_group(&fixture->groups[1], TRAINING_TEST_LEARNING_RATE, divisor);
+  failures += unit_test_array("training: the batch's first group matches the reference", fixture->first_parameters, fixture->groups[0].parameters, 2, TRAINING_TEST_TOLERANCE);
+  failures += unit_test_array("training: the batch's second group matches the reference", fixture->second_parameters, fixture->groups[1].parameters, 3, TRAINING_TEST_TOLERANCE);
+  return failures;
+}
+
+/**
+ * Checks two batches against the reference: sizes 2 with decay and 3 without.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_known_answer(void) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double first_expected[] = {1.0, -2.0};
+  double second_expected[] = {3.0, -1.0, 0.5};
+  double first_first_moment[] = {0.0, 0.0};
+  double first_second_moment[] = {0.0, 0.0};
+  double first_sum[] = {0.0, 0.0};
+  double second_first_moment[] = {0.0, 0.0, 0.0};
+  double second_second_moment[] = {0.0, 0.0, 0.0};
+  double second_sum[] = {0.0, 0.0, 0.0};
+  struct reference_group groups[] = {
+    {.parameters = first_expected, .first_moment = first_first_moment, .second_moment = first_second_moment, .sum = first_sum, .parameter_count = 2, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .step_count = 0},
+    {.parameters = second_expected, .first_moment = second_first_moment, .second_moment = second_second_moment, .sum = second_sum, .parameter_count = 3, .weight_decay = 0.0, .step_count = 0},
+  };
+  struct known_answer_fixture fixture;
+  int status = make_known_answer_fixture(&fixture, first_parameters, second_parameters, groups);
+  if (status != 0) {
+    return unit_test_report("make_known_answer_fixture()", 0, "it starts the fixture");
+  }
+  const double first_batch_first[] = {0.5, -0.25, -1.0, 0.75};
+  const double first_batch_second[] = {0.25, -1.0, 0.75, 1.0, 0.5, -0.5};
+  int failures = run_known_answer_batch(&fixture, first_batch_first, first_batch_second, 2, 2.0);
+  const double second_batch_first[] = {-0.5, 0.25};
+  const double second_batch_second[] = {-0.75, 0.5, 1.0};
+  failures += run_known_answer_batch(&fixture, second_batch_first, second_batch_second, 1, 1.0);
+  training_destroy(fixture.training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Adds one batch drawn from the generator to both the training and the reference.
+ *
+ * Each example draws one gradient per group, scaled into [-2, 2). The
+ * training gets it through its buffer, and the reference sums the same
+ * values, so both see the same batch in the same order.
+ *
+ * @param struct training *training
+ *   The training, started.
+ * @param struct prng *generator
+ *   The generator, seeded once by the caller.
+ * @param int example_count
+ *   How many examples the batch has.
+ * @param struct reference_group *groups
+ *   The reference groups, in the same order as the training's groups.
+ * @param int group_count
+ *   How many groups there are.
+ *
+ * @return int
+ *   0 when every add went through, 1 otherwise.
+ */
+static int add_prng_batch(struct training *training, struct prng *generator, int example_count, struct reference_group *groups, int group_count) {
+  for (int example = 0; example < example_count; example++) {
+    for (int group_index = 0; group_index < group_count; group_index++) {
+      double gradient[3];
+      for (int i = 0; i < groups[group_index].parameter_count; i++) {
+        gradient[i] = prng_next_double(generator) * 4.0 - 2.0;
+      }
+      int status = write_gradient(training, group_index, gradient, groups[group_index].parameter_count);
+      if (status != 0) {
+        return 1;
+      }
+      for (int i = 0; i < groups[group_index].parameter_count; i++) {
+        groups[group_index].sum[i] = groups[group_index].sum[i] + gradient[i];
+      }
+    }
+  }
+  return 0;
+}
+
+/**
+ * The state of the random check: the training, its generator and reference.
+ */
+struct prng_fixture {
+
+  /**
+   * The training under test.
+   *
+   * @var struct training *training.
+   */
+  struct training *training;
+
+  /**
+   * The generator, seeded once with TRAINING_TEST_SEED.
+   *
+   * @var struct prng *generator.
+   */
+  struct prng *generator;
+
+  /**
+   * The first group's parameters of the training.
+   *
+   * @var double *first_parameters.
+   */
+  double *first_parameters;
+
+  /**
+   * The second group's parameters of the training.
+   *
+   * @var double *second_parameters.
+   */
+  double *second_parameters;
+
+  /**
+   * The third group's parameters of the training.
+   *
+   * @var double *third_parameters.
+   */
+  double *third_parameters;
+
+  /**
+   * The reference groups, in the same order as the training's groups.
+   *
+   * @var struct reference_group *groups.
+   */
+  struct reference_group *groups;
+};
+
+/**
+ * Draw the initial parameters of one set of arrays from the seed.
+ *
+ * The arrays are filled with the sentinel first, so a draw that misses a
+ * value leaves the sentinel behind instead of passing by luck.
+ *
+ * @param double *first_parameters
+ *   The first group's parameters.
+ * @param double *second_parameters
+ *   The second group's parameters.
+ * @param double *third_parameters
+ *   The third group's parameters.
+ *
+ * @return int
+ *   0 when the generator was made, 1 otherwise.
+ */
+static int draw_initial_parameters(double *first_parameters, double *second_parameters, double *third_parameters) {
+  fill_with_sentinel(first_parameters, 3);
+  fill_with_sentinel(second_parameters, 2);
+  fill_with_sentinel(third_parameters, 3);
+  struct prng *generator = prng_create(TRAINING_TEST_SEED);
+  if (generator == NULL) {
+    return 1;
+  }
+  for (int i = 0; i < 3; i++) {
+    first_parameters[i] = prng_next_double(generator) * 4.0 - 2.0;
+    third_parameters[i] = prng_next_double(generator) * 4.0 - 2.0;
+  }
+  for (int i = 0; i < 2; i++) {
+    second_parameters[i] = prng_next_double(generator) * 4.0 - 2.0;
+  }
+  prng_destroy(generator);
+  return 0;
+}
+
+/**
+ * Create and start the random fixture: sizes 3, 2 and 3, drawn from the seed.
+ *
+ * The training's parameters and the reference's expected parameters are
+ * drawn twice from the same seed, so both start from the same values.
+ *
+ * @param struct prng_fixture *fixture
+ *   Receives the training and the generator, and keeps the caller's arrays.
+ * @param double *first_parameters
+ *   The first group's parameters of the training.
+ * @param double *second_parameters
+ *   The second group's parameters of the training.
+ * @param double *third_parameters
+ *   The third group's parameters of the training.
+ * @param struct reference_group *groups
+ *   The reference groups, already pointing at the expected arrays.
+ *
+ * @return int
+ *   0 when the training is started, 1 otherwise.
+ */
+static int make_prng_fixture(struct prng_fixture *fixture, double *first_parameters, double *second_parameters, double *third_parameters, struct reference_group *groups) {
+  int status = draw_initial_parameters(first_parameters, second_parameters, third_parameters);
+  status += draw_initial_parameters(groups[0].parameters, groups[1].parameters, groups[2].parameters);
+  if (status != 0) {
+    return 1;
+  }
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return 1;
+  }
+  status = training_add(training, first_parameters, 3, 1);
+  status += training_add(training, second_parameters, 2, 0);
+  status += training_add(training, third_parameters, 3, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return 1;
+  }
+  struct prng *generator = prng_create(TRAINING_TEST_SEED);
+  if (generator == NULL) {
+    training_destroy(training);
+    return 1;
+  }
+  fixture->training = training;
+  fixture->generator = generator;
+  fixture->first_parameters = first_parameters;
+  fixture->second_parameters = second_parameters;
+  fixture->third_parameters = third_parameters;
+  fixture->groups = groups;
+  return 0;
+}
+
+/**
+ * Run three batches of 2, 1 and 3 examples on both sides and compare.
+ *
+ * @param struct prng_fixture *fixture
+ *   The training, its generator and its reference.
+ *
+ * @return int
+ *   The number of failed checks: 0 when every batch and comparison passed.
+ */
+static int run_prng_batches(struct prng_fixture *fixture) {
+  const int example_counts[] = {2, 1, 3};
+  int failures = 0;
+  for (int batch = 0; batch < 3; batch++) {
+    for (int group_index = 0; group_index < 3; group_index++) {
+      zero_array(fixture->groups[group_index].sum, fixture->groups[group_index].parameter_count);
+    }
+    int status = add_prng_batch(fixture->training, fixture->generator, example_counts[batch], fixture->groups, 3);
+    failures += unit_test_report("add_prng_batch()", status == 0, "it adds the batch");
+    if (failures != 0) {
+      break;
+    }
+    status = training_step(fixture->training, (double)example_counts[batch]);
+    failures += unit_test_report("training_step()", status == 0, "it steps the batch");
+    reference_step_group(&fixture->groups[0], TRAINING_TEST_LEARNING_RATE, (double)example_counts[batch]);
+    reference_step_group(&fixture->groups[1], TRAINING_TEST_LEARNING_RATE, (double)example_counts[batch]);
+    reference_step_group(&fixture->groups[2], TRAINING_TEST_LEARNING_RATE, (double)example_counts[batch]);
+  }
+  if (failures == 0) {
+    failures += unit_test_array("training: three steps match the reference, first group", fixture->first_parameters, fixture->groups[0].parameters, 3, TRAINING_TEST_TOLERANCE);
+    failures += unit_test_array("training: three steps match the reference, second group", fixture->second_parameters, fixture->groups[1].parameters, 2, TRAINING_TEST_TOLERANCE);
+    failures += unit_test_array("training: three steps match the reference, third group", fixture->third_parameters, fixture->groups[2].parameters, 3, TRAINING_TEST_TOLERANCE);
+  }
+  return failures;
+}
+
+/**
+ * Checks three batches over groups of sizes 3, 2 and 3 against the reference.
+ *
+ * Two groups share the size 3, so a group stepped with another group's size
+ * or buffer shows in the comparison. The batches have 2, 1 and 3 examples.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_prng_three_steps(void) {
+  double first_parameters[] = {0.0, 0.0, 0.0};
+  double second_parameters[] = {0.0, 0.0};
+  double third_parameters[] = {0.0, 0.0, 0.0};
+  double first_expected[] = {0.0, 0.0, 0.0};
+  double second_expected[] = {0.0, 0.0};
+  double third_expected[] = {0.0, 0.0, 0.0};
+  double first_first_moment[] = {0.0, 0.0, 0.0};
+  double first_second_moment[] = {0.0, 0.0, 0.0};
+  double first_sum[] = {0.0, 0.0, 0.0};
+  double second_first_moment[] = {0.0, 0.0};
+  double second_second_moment[] = {0.0, 0.0};
+  double second_sum[] = {0.0, 0.0};
+  double third_first_moment[] = {0.0, 0.0, 0.0};
+  double third_second_moment[] = {0.0, 0.0, 0.0};
+  double third_sum[] = {0.0, 0.0, 0.0};
+  struct reference_group groups[] = {
+    {.parameters = first_expected, .first_moment = first_first_moment, .second_moment = first_second_moment, .sum = first_sum, .parameter_count = 3, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .step_count = 0},
+    {.parameters = second_expected, .first_moment = second_first_moment, .second_moment = second_second_moment, .sum = second_sum, .parameter_count = 2, .weight_decay = 0.0, .step_count = 0},
+    {.parameters = third_expected, .first_moment = third_first_moment, .second_moment = third_second_moment, .sum = third_sum, .parameter_count = 3, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .step_count = 0},
+  };
+  struct prng_fixture fixture;
+  int status = make_prng_fixture(&fixture, first_parameters, second_parameters, third_parameters, groups);
+  if (status != 0) {
+    return unit_test_report("make_prng_fixture()", 0, "it starts the fixture");
+  }
+  int failures = run_prng_batches(&fixture);
+  prng_destroy(fixture.generator);
+  training_destroy(fixture.training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Takes one scripted step of one example over two groups.
+ *
+ * @param struct training *training
+ *   The training, started.
+ * @param const double *first_gradient
+ *   The gradient of the first group.
+ * @param const double *second_gradient
+ *   The gradient of the second group.
+ *
+ * @return int
+ *   0 on success, 1 otherwise.
+ */
+static int take_scripted_step(struct training *training, const double *first_gradient, const double *second_gradient) {
+  int status = write_gradient(training, 0, first_gradient, 2);
+  status += write_gradient(training, 1, second_gradient, 3);
+  status += training_step(training, 1.0);
+  return status;
+}
+
+/**
+ * Checks that two runs over the same input give bit-identical parameters.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_determinism(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double first_parameters_again[] = {1.0, -2.0};
+  double second_parameters_again[] = {3.0, -1.0, 0.5};
+  struct training *first_training = training_create(&settings);
+  struct training *second_training = training_create(&settings);
+  if (first_training == NULL || second_training == NULL) {
+    training_destroy(first_training);
+    training_destroy(second_training);
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  int status = training_add(first_training, first_parameters, 2, 1);
+  status += training_add(first_training, second_parameters, 3, 0);
+  status += training_add(second_training, first_parameters_again, 2, 1);
+  status += training_add(second_training, second_parameters_again, 3, 0);
+  status += training_start(first_training);
+  status += training_start(second_training);
+  if (status != 0) {
+    training_destroy(first_training);
+    training_destroy(second_training);
+    return unit_test_report("training_start()", 0, "it accepts two groups");
+  }
+  const double first_gradients[][3] = {{0.5, -0.25, 0.0}, {-1.0, 0.75, 0.0}, {0.125, 2.0, 0.0}};
+  const double second_gradients[][3] = {{0.25, -1.0, 0.75}, {-0.5, 1.5, -0.25}, {1.0, -0.5, 0.125}};
+  int failures = 0;
+  for (int step = 0; step < 3; step++) {
+    status = take_scripted_step(first_training, first_gradients[step], second_gradients[step]);
+    status += take_scripted_step(second_training, first_gradients[step], second_gradients[step]);
+    if (status != 0) {
+      failures = failures + 1;
+      break;
+    }
+  }
+  failures += unit_test_identical("training: the same input gives the same first group", first_parameters, first_parameters_again, 2);
+  failures += unit_test_identical("training: the same input gives the same second group", second_parameters, second_parameters_again, 3);
+  training_destroy(first_training);
+  training_destroy(second_training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/** {@inheritdoc} */
+int run_training_unit_tests(void) {
+  // Show friendly message.
+  printf("------------------- Training -------------------\n");
+
+  // Run every check; one failure does not stop the rest.
+  int failures = 0;
+  if (check_create_validation() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_add_validation() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_add_total_overflow() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_count_parameters() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_start_validation() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_before_start() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_gradient_index() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_gradient_single_use() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_step_without_gradient() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_step_divisor() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_known_answer() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_prng_three_steps() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+  if (check_determinism() == EXIT_FAILURE) {
+    failures = failures + 1;
+  }
+
+  // The tests failed or succeeded.
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
