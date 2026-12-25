@@ -16,7 +16,7 @@ weights of a layer or its bias. The caller owns the model, the data, the
 loss and its gradients, the order of the examples and the size of a batch;
 the library knows numbers only. Nothing is allocated between
 `training_start()` and `training_destroy()`, and the same input gives the
-same parameters bit for bit. In development, with no release yet.
+same parameters bit for bit.
 
 ## Features
 
@@ -88,10 +88,32 @@ The tests also need libtest and libprng.
 
 ## Installation
 
-There is no release yet. To build the library and its tests, clone the
-repository and run `.github/build.sh`. To install the built files into a
-local prefix, run `.github/build.sh install` with `PREFIX` set to that
-folder; it writes the shared and static libraries and the header there.
+The newest version is on the
+[releases page](https://github.com/adrian-tech-enthusiast/libtraining/releases).
+Install the three libraries above first. These commands then install
+version 1.0.0:
+
+1. Download the library and its header:
+
+   ```bash
+   VERSION=v1.0.0
+   sudo curl -fL https://raw.githubusercontent.com/adrian-tech-enthusiast/libtraining/$VERSION/include/training.h -o /usr/local/include/training.h
+   sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so -o /usr/local/lib/libtraining.so
+   ```
+
+2. Tell the system where the library is. The second command prints the path
+   when it is found:
+
+   ```bash
+   sudo ldconfig
+   ldconfig -p | grep libtraining.so
+   ```
+
+To put the library into your program instead, link `libtraining.a` from the
+same release, and the three other libraries after it. To build the library
+yourself, clone the repository, run `.github/build.sh`, and then
+`sudo .github/build.sh install`, which writes to `/usr/local`, or to the
+folder in `PREFIX`.
 
 ## Usage
 
