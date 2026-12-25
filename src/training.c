@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <adamw.h>
 #include <allocator.h>
+#include <logger.h>
 #include "../include/training.h"
 
 /**
@@ -134,6 +135,24 @@ static void training_zero_array(double *values, int count) {
 }
 
 /**
+ * Log a refusal and return 1, the value every refusal gives.
+ *
+ * The text says which reason it was. The logger stays silent until a
+ * program adds a destination, so a program that never asks for messages
+ * sees nothing.
+ *
+ * @param const char *reason
+ *   One short text for the reason.
+ *
+ * @return int
+ *   Always 1.
+ */
+static int training_refuse(const char *reason) {
+  logger_log(LOGGER_ERROR, "training", reason, 0);
+  return 1;
+}
+
+/**
  * Free the workspace of one group and set its pointers to NULL.
  *
  * Safe for a group that has no workspace yet: the memory library frees NULL
@@ -222,7 +241,8 @@ static int training_any_gradient_waiting(const struct training *training) {
  *
  * @return int
  *   0 on success, 1 when the memory is missing. On a failure, what this call
- *   allocated is freed and the group's workspace pointers are NULL.
+ *   allocated is freed and the group's workspace pointers are NULL, and
+ *   `training_start()` logs the refusal.
  */
 static int training_start_group(struct training *training, struct training_group *group) {
   // Allocate the sum and the gradient buffer, at zero.
@@ -255,18 +275,22 @@ struct training *training_create(const struct training_settings *settings) {
   // Validate the settings: a comparison lets "not a number" through, so
   // isfinite() is asked first.
   if (settings == NULL) {
+    training_refuse("no settings");
     return NULL;
   }
   if (!isfinite(settings->learning_rate) || settings->learning_rate <= 0.0) {
+    training_refuse("learning rate is not finite or not positive");
     return NULL;
   }
   if (!isfinite(settings->weight_decay) || settings->weight_decay < 0.0) {
+    training_refuse("weight decay is not finite or negative");
     return NULL;
   }
 
   // Allocate the training object.
   struct training *training = allocator_allocate(1, sizeof(*training));
   if (training == NULL) {
+    training_refuse("no memory");
     return NULL;
   }
 
@@ -295,19 +319,44 @@ void training_destroy(struct training *training) {
   allocator_free(training);
 }
 
+/**
+ * Validate the arguments of `training_add()`, logging the reason of a refusal.
+ *
+ * @param struct training *training
+ *   The training.
+ * @param double *parameters
+ *   The group's parameters.
+ * @param int parameter_count
+ *   The number of parameter values in the group.
+ * @param int use_weight_decay
+ *   The decay flag of the group.
+ *
+ * @return int
+ *   0 when the arguments are valid, 1 when one is refused.
+ */
+static int training_add_arguments_are_valid(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
+  if (training == NULL) {
+    return training_refuse("no training");
+  }
+  if (parameters == NULL) {
+    return training_refuse("no parameters");
+  }
+  if (parameter_count <= 0) {
+    return training_refuse("parameter count below 1");
+  }
+  if (use_weight_decay != 0 && use_weight_decay != 1) {
+    return training_refuse("use_weight_decay is neither 0 nor 1");
+  }
+  if (training->is_started != 0) {
+    return training_refuse("training already started");
+  }
+  return 0;
+}
+
 /** {@inheritdoc} */
 int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   // Validate the arguments: pointers, count, decay flag, and the start.
-  if (training == NULL || parameters == NULL) {
-    return 1;
-  }
-  if (parameter_count <= 0) {
-    return 1;
-  }
-  if (use_weight_decay != 0 && use_weight_decay != 1) {
-    return 1;
-  }
-  if (training->is_started != 0) {
+  if (training_add_arguments_are_valid(training, parameters, parameter_count, use_weight_decay) != 0) {
     return 1;
   }
 
@@ -315,12 +364,12 @@ int training_add(struct training *training, double *parameters, int parameter_co
   size_t total = 0;
   for (size_t i = 0; i < training->group_count; i++) {
     if (training->groups[i].parameters == parameters) {
-      return 1;
+      return training_refuse("parameters added before");
     }
     total = total + (size_t)training->groups[i].parameter_count;
   }
   if (total > (size_t)INT_MAX - (size_t)parameter_count) {
-    return 1;
+    return training_refuse("total would pass INT_MAX");
   }
 
   // Grow the group array when it is full. The result goes into a new
@@ -335,7 +384,7 @@ int training_add(struct training *training, double *parameters, int parameter_co
     }
     struct training_group *new_groups = allocator_resize(training->groups, new_capacity, sizeof(*new_groups));
     if (new_groups == NULL) {
-      return 1;
+      return training_refuse("no memory");
     }
     training->groups = new_groups;
     training->group_capacity = new_capacity;
@@ -359,13 +408,13 @@ int training_add(struct training *training, double *parameters, int parameter_co
 int training_start(struct training *training) {
   // Validate: the training, the start, and at least one group.
   if (training == NULL) {
-    return 1;
+    return training_refuse("no training");
   }
   if (training->is_started != 0) {
-    return 1;
+    return training_refuse("training already started");
   }
   if (training->group_count == 0) {
-    return 1;
+    return training_refuse("no groups");
   }
 
   // Allocate the workspace of every group, in the order added.
@@ -376,7 +425,7 @@ int training_start(struct training *training) {
       for (size_t j = 0; j < i; j++) {
         training_free_group_workspace(&training->groups[j]);
       }
-      return 1;
+      return training_refuse("no memory");
     }
   }
   training->is_started = 1;
@@ -387,12 +436,15 @@ int training_start(struct training *training) {
 double *training_gradient(struct training *training, int group_index) {
   // Validate the training, the start, and the index.
   if (training == NULL) {
+    training_refuse("no training");
     return NULL;
   }
   if (training->is_started == 0) {
+    training_refuse("training not started");
     return NULL;
   }
   if (training_group_index_is_valid(training, group_index) == 0) {
+    training_refuse("group index out of range");
     return NULL;
   }
 
@@ -406,17 +458,17 @@ double *training_gradient(struct training *training, int group_index) {
 int training_add_gradients(struct training *training, int group_index) {
   // Validate the training, the start, the index, and a fresh gradient.
   if (training == NULL) {
-    return 1;
+    return training_refuse("no training");
   }
   if (training->is_started == 0) {
-    return 1;
+    return training_refuse("training not started");
   }
   if (training_group_index_is_valid(training, group_index) == 0) {
-    return 1;
+    return training_refuse("group index out of range");
   }
   struct training_group *group = &training->groups[group_index];
   if (group->gradient_ready == 0) {
-    return 1;
+    return training_refuse("gradient not made fresh");
   }
 
   // Add the gradient into the sum, in index order, and consume the buffer.
@@ -433,19 +485,19 @@ int training_step(struct training *training, double divisor) {
   // Validate everything before any group is stepped, so a refusal changes
   // nothing.
   if (training == NULL) {
-    return 1;
+    return training_refuse("no training");
   }
   if (training->is_started == 0) {
-    return 1;
+    return training_refuse("training not started");
   }
   if (!isfinite(divisor) || divisor <= 0.0) {
-    return 1;
+    return training_refuse("divisor is not finite or not positive");
   }
   if (training_all_groups_have_gradient(training) == 0) {
-    return 1;
+    return training_refuse("a group has no gradient");
   }
   if (training_any_gradient_waiting(training) != 0) {
-    return 1;
+    return training_refuse("a gradient was made fresh and not added");
   }
 
   // Step the groups in the order added: divide the sum, take the AdamW
@@ -458,7 +510,7 @@ int training_step(struct training *training, double divisor) {
     }
     const int status = adamw_step(group->state, group->parameters, group->gradient_sum);
     if (status != 0) {
-      return 1;
+      return training_refuse("adamw_step() refused");
     }
     training_zero_array(group->gradient_sum, group->parameter_count);
     group->has_gradient = 0;

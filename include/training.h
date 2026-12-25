@@ -11,6 +11,11 @@
  * `training_add_gradients()`, and after the last example of the batch calls
  * `training_step()` once.
  *
+ * Every refusal is logged with `logger_log(LOGGER_ERROR, "training", ...)`
+ * and returns 1 or NULL, so the reason is the message and the return value
+ * only says that it happened. The logger stays silent until a program adds
+ * a destination, so a program that never asks for messages sees nothing.
+ *
  * The groups are stepped in the order in which they were added, and the
  * examples are summed in the order in which they come, and no function draws
  * a random number or reads a clock, so the same input gives the same

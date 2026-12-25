@@ -1,6 +1,8 @@
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
+#include <logger.h>
 #include <test.h>
 #include "../include/training.h"
 #include "allocation_unit_tests.h"
@@ -120,6 +122,100 @@ static enum job_result add_three_groups(void) {
 }
 
 /**
+ * Room for the text of one logged refusal.
+ */
+#define MEMORY_RECORDER_TEXT_SIZE 64
+
+/**
+ * A destination that keeps the last refusal it was given.
+ */
+struct allocation_recorder {
+
+  /**
+   * How many messages came since the recorder was cleared.
+   *
+   * @var int message_count.
+   */
+  int message_count;
+
+  /**
+   * The text of the last message.
+   *
+   * @var char text[MEMORY_RECORDER_TEXT_SIZE].
+   */
+  char text[MEMORY_RECORDER_TEXT_SIZE];
+
+  /**
+   * The destination, kept at its address until it is removed.
+   *
+   * @var struct logger_destination destination.
+   */
+  struct logger_destination destination;
+};
+
+/**
+ * Keep one message in the allocation recorder.
+ *
+ * @param const struct logger_message *message
+ *   The message.
+ * @param void *context
+ *   The allocation recorder.
+ *
+ * @return int
+ *   Always 0.
+ */
+static int record_memory_log(const struct logger_message *message, void *context) {
+  struct allocation_recorder *recorder = context;
+  recorder->message_count = recorder->message_count + 1;
+  (void)snprintf(recorder->text, sizeof(recorder->text), "%s", message->text);
+  return 0;
+}
+
+/**
+ * Start an allocation recorder: clear it and give it a destination for errors.
+ *
+ * @param struct allocation_recorder *recorder
+ *   The recorder to start.
+ */
+static void allocation_recorder_start(struct allocation_recorder *recorder) {
+  recorder->message_count = 0;
+  recorder->text[0] = '\0';
+  recorder->destination = (struct logger_destination){record_memory_log, recorder, LOGGER_ERROR};
+  (void)logger_add(&recorder->destination);
+}
+
+/**
+ * Stop an allocation recorder: take its destination away again.
+ *
+ * @param struct allocation_recorder *recorder
+ *   The recorder to stop.
+ */
+static void allocation_recorder_stop(struct allocation_recorder *recorder) {
+  (void)logger_remove(&recorder->destination);
+}
+
+/**
+ * Check that a run with enough memory logged nothing, or that one with a
+ * failed allocation logged exactly one "no memory".
+ *
+ * @param struct allocation_recorder *recorder
+ *   The recorder, started before the run.
+ * @param int is_memory_failed
+ *   1 when an allocation was made to fail, otherwise 0.
+ *
+ * @return int
+ *   1 when the log is as expected, otherwise 0.
+ */
+static int check_memory_log(struct allocation_recorder *recorder, int is_memory_failed) {
+  if (is_memory_failed != 0) {
+    // A failure from one call on can refuse the same call twice, so the
+    // count may be more than one; every text is "no memory".
+    return recorder->message_count >= 1 && strcmp(recorder->text, "no memory") == 0;
+  }
+  return recorder->message_count == 0;
+}
+
+/**
  * Does one job with enough memory, and then with each of its allocations failing:
  * first only that one, and then all from that one on.
  *
@@ -132,22 +228,32 @@ static enum job_result add_three_groups(void) {
  *   The number of failures: 0 or 1.
  */
 static int check_job(const struct allocating_job *job, struct allocator_counter *counter) {
+  struct allocation_recorder recorder;
+  allocation_recorder_start(&recorder);
   const size_t earlier_call_count = allocator_counter_calls(counter);
   const enum job_result result = job->run();
   const size_t call_count = allocator_counter_calls(counter) - earlier_call_count;
-  int is_right = (result == JOB_DONE && call_count == job->call_count);
+  int is_right = (result == JOB_DONE && call_count == job->call_count && check_memory_log(&recorder, 0));
   for (size_t i = 1; i <= call_count; i++) {
     allocator_counter_fail_once(counter, i);
+    allocation_recorder_start(&recorder);
     const enum job_result result_of_one = job->run();
+    const int log_of_one = check_memory_log(&recorder, 1);
     allocator_counter_fail_from(counter, i);
+    allocation_recorder_start(&recorder);
     const enum job_result result_of_all = job->run();
+    const int log_of_all = check_memory_log(&recorder, 1);
+    allocation_recorder_stop(&recorder);
     allocator_counter_fail_none(counter);
     const size_t block_count = allocator_counter_blocks(counter);
-    if (result_of_one != JOB_REFUSED || result_of_all != JOB_REFUSED || block_count != 0) {
-      printf("  Allocation %zu fails: results %d and %d, and %zu blocks are left.\n", i, (int)result_of_one, (int)result_of_all, block_count);
+    const int refused = result_of_one == JOB_REFUSED && result_of_all == JOB_REFUSED;
+    const int logged = log_of_one != 0 && log_of_all != 0;
+    if (refused == 0 || logged == 0 || block_count != 0) {
+      printf("  Allocation %zu fails: results %d and %d, logs %d and %d, and %zu blocks are left.\n", i, (int)result_of_one, (int)result_of_all, log_of_one, log_of_all, block_count);
       is_right = 0;
     }
   }
+  allocation_recorder_stop(&recorder);
   char name[NAME_SIZE];
   snprintf(name, sizeof(name), "it asks for memory %zu times (%zu), and reports each failure", job->call_count, call_count);
   return unit_test_report(job->name, is_right, name);

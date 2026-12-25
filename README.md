@@ -19,11 +19,13 @@ same parameters bit for bit. In development, with no release yet.
 - **One frame for every group:** each group gets its own gradient sum, its
   own one-example gradient buffer and its own AdamW state, cleared, added,
   divided and stepped in the same order, every batch.
-- **Refusals with their reason in the return value:** a group without
-  parameters, a second start, a step without a gradient, a gradient asked
-  for but not added, a gradient added twice, and a divisor that is 0,
-  negative or not finite are all refused, and a refused step changes
-  nothing.
+- **Refusals with their reason logged:** a group without parameters, a
+  second start, a step without a gradient, a gradient asked for but not
+  added, a gradient added twice, and a divisor that is 0, negative or not
+  finite are all refused, and a refused step changes nothing. Each
+  refusal is logged through liblogger, and the return value only says
+  that it happened; the logger stays silent until a program asks for
+  messages.
 - **Repeatable:** groups step in the order they were added and examples are
   summed in the order they come, so two runs over the same input give the
   same bits.
@@ -58,7 +60,7 @@ You need a C compiler, such as `gcc` or `clang`. This library comes first:
 |---|---|---|
 | [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [1.2.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v1.2.0) or later | gives the memory, and lets your program replace where it comes from |
 | [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [2.0.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v2.0.0) or later | takes one AdamW step on each group |
-| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [1.0.0](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v1.0.0) or later | the message interface for programs that use this library |
+| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [1.0.0](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v1.0.0) or later | logs why a call was refused, through the message interface |
 
 The tests also need libtest and libprng.
 

@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <adamw.h>
+#include <logger.h>
 #include <prng.h>
 #include <test.h>
 #include "../include/training.h"
@@ -191,6 +193,127 @@ static int write_gradient(struct training *training, int group_index, const doub
     gradient[i] = values[i];
   }
   return training_add_gradients(training, group_index);
+}
+
+/**
+ * Room for the text of one logged refusal.
+ */
+#define LOG_RECORDER_TEXT_SIZE 128
+
+/**
+ * A destination that keeps the last refusal it was given.
+ */
+struct log_recorder {
+
+  /**
+   * How many messages came since the recorder was cleared.
+   *
+   * @var int message_count.
+   */
+  int message_count;
+
+  /**
+   * The level of the last message.
+   *
+   * @var enum logger_level level.
+   */
+  enum logger_level level;
+
+  /**
+   * The source of the last message.
+   *
+   * @var const char *source.
+   */
+  const char *source;
+
+  /**
+   * The text of the last message.
+   *
+   * @var char text[LOG_RECORDER_TEXT_SIZE].
+   */
+  char text[LOG_RECORDER_TEXT_SIZE];
+
+  /**
+   * The destination, kept at its address until it is removed.
+   *
+   * @var struct logger_destination destination.
+   */
+  struct logger_destination destination;
+};
+
+/**
+ * Keep one message in the recorder: its level, source and text.
+ *
+ * @param const struct logger_message *message
+ *   The message.
+ * @param void *context
+ *   The recorder.
+ *
+ * @return int
+ *   Always 0.
+ */
+static int record_log_message(const struct logger_message *message, void *context) {
+  struct log_recorder *recorder = context;
+  recorder->message_count = recorder->message_count + 1;
+  recorder->level = message->level;
+  recorder->source = message->source;
+  (void)snprintf(recorder->text, sizeof(recorder->text), "%s", message->text);
+  return 0;
+}
+
+/**
+ * Clear a recorder, so the next refusal is the only one it holds.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder to clear.
+ */
+static void log_recorder_clear(struct log_recorder *recorder) {
+  recorder->message_count = 0;
+  recorder->level = LOGGER_EMERGENCY;
+  recorder->source = NULL;
+  recorder->text[0] = '\0';
+}
+
+/**
+ * Start a recorder: clear it and give it a destination for errors.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder to start.
+ */
+static void log_recorder_start(struct log_recorder *recorder) {
+  log_recorder_clear(recorder);
+  recorder->destination = (struct logger_destination){record_log_message, recorder, LOGGER_ERROR};
+  (void)logger_add(&recorder->destination);
+}
+
+/**
+ * Stop a recorder: take its destination away again.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder to stop.
+ */
+static void log_recorder_stop(struct log_recorder *recorder) {
+  (void)logger_remove(&recorder->destination);
+}
+
+/**
+ * Check that a refusal logged exactly one error from "training", with the text.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, cleared before the call under test.
+ * @param const char *expected_text
+ *   The text the refusal should have logged.
+ *
+ * @return int
+ *   The number of failed checks: 0 or 2.
+ */
+static int check_logged_refusal(struct log_recorder *recorder, const char *expected_text) {
+  int failures = unit_test_text("training: the refusal is logged", recorder->text, expected_text);
+  const int is_one_error = recorder->message_count == 1 && recorder->level == LOGGER_ERROR;
+  failures += unit_test_report("training: the refusal is logged", is_one_error, expected_text);
+  const int is_training = recorder->source != NULL && strcmp(recorder->source, "training") == 0;
+  failures += unit_test_report("training: the refusal is logged", is_training, expected_text);
+  return failures;
 }
 
 /**
@@ -1216,54 +1339,356 @@ static int check_determinism(void) {
   return EXIT_SUCCESS;
 }
 
+
+/**
+ * Checks the logged reasons of `training_create()`.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_create_refusal_reasons(struct log_recorder *recorder) {
+  int failures = 0;
+  log_recorder_clear(recorder);
+  struct training *refused = training_create(NULL);
+  failures += unit_test_report("training_create()", refused == NULL, "it refuses no settings");
+  failures += check_logged_refusal(recorder, "no settings");
+  training_destroy(refused);
+
+  const struct training_settings bad_rate = {.learning_rate = 0.0, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  log_recorder_clear(recorder);
+  refused = training_create(&bad_rate);
+  failures += unit_test_report("training_create()", refused == NULL, "it refuses a learning rate of 0");
+  failures += check_logged_refusal(recorder, "learning rate is not finite or not positive");
+  training_destroy(refused);
+
+  const struct training_settings bad_decay = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = -0.01};
+  log_recorder_clear(recorder);
+  refused = training_create(&bad_decay);
+  failures += unit_test_report("training_create()", refused == NULL, "it refuses a negative weight decay");
+  failures += check_logged_refusal(recorder, "weight decay is not finite or negative");
+  training_destroy(refused);
+  return failures;
+}
+
+/**
+ * Checks the logged reasons of `training_add()`.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_add_refusal_reasons(struct log_recorder *recorder) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double parameters[] = {1.0, -2.0};
+  int failures = 0;
+  int status = 0;
+  log_recorder_clear(recorder);
+  status = training_add(NULL, parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses no training");
+  failures += check_logged_refusal(recorder, "no training");
+
+  log_recorder_clear(recorder);
+  status = training_add(training, NULL, 2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses no parameters");
+  failures += check_logged_refusal(recorder, "no parameters");
+
+  log_recorder_clear(recorder);
+  status = training_add(training, parameters, 0, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a count of 0");
+  failures += check_logged_refusal(recorder, "parameter count below 1");
+
+  log_recorder_clear(recorder);
+  status = training_add(training, parameters, 2, 2);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a decay flag of 2");
+  failures += check_logged_refusal(recorder, "use_weight_decay is neither 0 nor 1");
+
+  status = training_add(training, parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts a first group");
+
+  log_recorder_clear(recorder);
+  status = training_add(training, parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses the same parameters twice");
+  failures += check_logged_refusal(recorder, "parameters added before");
+  training_destroy(training);
+
+  struct training *huge = training_create(&settings);
+  if (huge == NULL) {
+    return failures + unit_test_report("training_create()", 0, "it accepts the settings for the total check");
+  }
+  double huge_parameters[] = {1.0};
+  double extra_parameters[] = {2.0};
+  status = training_add(huge, huge_parameters, INT_MAX, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts a group of INT_MAX values");
+  log_recorder_clear(recorder);
+  status = training_add(huge, extra_parameters, 1, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a total past INT_MAX");
+  failures += check_logged_refusal(recorder, "total would pass INT_MAX");
+  training_destroy(huge);
+  return failures;
+}
+
+/**
+ * Checks the logged reasons of `training_start()`, and of adding after it.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_start_refusal_reasons(struct log_recorder *recorder) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  int failures = 0;
+  log_recorder_clear(recorder);
+  int status = training_start(NULL);
+  failures += unit_test_report("training_start()", status == 1, "it refuses no training");
+  failures += check_logged_refusal(recorder, "no training");
+
+  struct training *empty = training_create(&settings);
+  if (empty == NULL) {
+    return failures + unit_test_report("training_create()", 0, "it accepts the settings for the empty start");
+  }
+  log_recorder_clear(recorder);
+  status = training_start(empty);
+  failures += unit_test_report("training_start()", status == 1, "it refuses a training with no groups");
+  failures += check_logged_refusal(recorder, "no groups");
+  training_destroy(empty);
+
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return failures + unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double parameters[] = {1.0, -2.0};
+  double late_parameters[] = {3.0};
+  status = training_add(training, parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts one group");
+  status = training_start(training);
+  failures += unit_test_report("training_start()", status == 0, "it starts with one group");
+
+  log_recorder_clear(recorder);
+  status = training_start(training);
+  failures += unit_test_report("training_start()", status == 1, "it refuses a second start");
+  failures += check_logged_refusal(recorder, "training already started");
+
+  log_recorder_clear(recorder);
+  status = training_add(training, late_parameters, 1, 1);
+  failures += unit_test_report("training_add()", status == 1, "it refuses a group after the start");
+  failures += check_logged_refusal(recorder, "training already started");
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks the logged reasons of the batch calls before the start.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_unstarted_refusal_reasons(struct log_recorder *recorder) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings for the unstarted checks");
+  }
+  double parameters[] = {1.0, -2.0};
+  int failures = 0;
+  int status = training_add(training, parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts one group before the start");
+
+  log_recorder_clear(recorder);
+  double *buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", buffer == NULL, "it gives no buffer before the start");
+  failures += check_logged_refusal(recorder, "training not started");
+
+  log_recorder_clear(recorder);
+  buffer = training_gradient(NULL, 0);
+  failures += unit_test_report("training_gradient()", buffer == NULL, "it gives no buffer for no training");
+  failures += check_logged_refusal(recorder, "no training");
+
+  log_recorder_clear(recorder);
+  status = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a gradient before the start");
+  failures += check_logged_refusal(recorder, "training not started");
+
+  log_recorder_clear(recorder);
+  status = training_add_gradients(NULL, 0);
+  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a gradient for no training");
+  failures += check_logged_refusal(recorder, "no training");
+
+  log_recorder_clear(recorder);
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step before the start");
+  failures += check_logged_refusal(recorder, "training not started");
+
+  log_recorder_clear(recorder);
+  status = training_step(NULL, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step for no training");
+  failures += check_logged_refusal(recorder, "no training");
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks the logged reasons of `training_step()` after the start.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ * @param struct training *training
+ *   The training, started, with one group of two parameters.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_step_refusal_reasons(struct log_recorder *recorder, struct training *training) {
+  int failures = 0;
+  int status = 0;
+  log_recorder_clear(recorder);
+  status = training_step(training, 0.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a divisor of 0");
+  failures += check_logged_refusal(recorder, "divisor is not finite or not positive");
+
+  log_recorder_clear(recorder);
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step with no gradient");
+  failures += check_logged_refusal(recorder, "a group has no gradient");
+
+  const double gradient[] = {0.5, -0.25};
+  status = write_gradient(training, 0, gradient, 2);
+  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the first example");
+  double *buffer = training_gradient(training, 0);
+  failures += unit_test_report("training_gradient()", buffer != NULL, "it gives the buffer for the second example");
+  if (buffer != NULL) {
+    buffer[0] = gradient[0];
+    buffer[1] = gradient[1];
+  }
+  log_recorder_clear(recorder);
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step with a gradient asked for but not added");
+  failures += check_logged_refusal(recorder, "a gradient was made fresh and not added");
+
+  status = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the waiting gradient");
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 0, "it steps once the gradient is added");
+  return failures;
+}
+
+/**
+ * Checks the logged reasons of the batch calls after the start.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_started_refusal_reasons(struct log_recorder *recorder) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings for the started checks");
+  }
+  double parameters[] = {1.0, -2.0};
+  int failures = 0;
+  int status = training_add(training, parameters, 2, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts one group");
+  }
+
+  log_recorder_clear(recorder);
+  double *buffer = training_gradient(training, -1);
+  failures += unit_test_report("training_gradient()", buffer == NULL, "it refuses a negative index");
+  failures += check_logged_refusal(recorder, "group index out of range");
+
+  log_recorder_clear(recorder);
+  buffer = training_gradient(training, 1);
+  failures += unit_test_report("training_gradient()", buffer == NULL, "it refuses an index past the list");
+  failures += check_logged_refusal(recorder, "group index out of range");
+
+  log_recorder_clear(recorder);
+  status = training_add_gradients(training, 0);
+  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a gradient that was not made fresh");
+  failures += check_logged_refusal(recorder, "gradient not made fresh");
+
+  log_recorder_clear(recorder);
+  status = training_add_gradients(training, -1);
+  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a negative index");
+  failures += check_logged_refusal(recorder, "group index out of range");
+
+  failures += check_step_refusal_reasons(recorder, training);
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks that every refusal logs one short text saying its reason.
+ *
+ * The status alone cannot tell a refusal for the wrong reason from the
+ * right one, so each call above is cleared in the recorder first, and
+ * the text, the level and the source are checked as well. The "no
+ * memory" text is checked in the allocation tests, where the counter
+ * can let an allocation fail.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_refusal_reasons(void) {
+  struct log_recorder recorder;
+  log_recorder_start(&recorder);
+  int failures = check_create_refusal_reasons(&recorder);
+  failures += check_add_refusal_reasons(&recorder);
+  failures += check_start_refusal_reasons(&recorder);
+  failures += check_unstarted_refusal_reasons(&recorder);
+  failures += check_started_refusal_reasons(&recorder);
+  log_recorder_stop(&recorder);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
 /** {@inheritdoc} */
 int run_training_unit_tests(void) {
   // Show friendly message.
   printf("------------------- Training -------------------\n");
 
   // Run every check; one failure does not stop the rest.
+  int (*checks[])(void) = {
+    check_create_validation,
+    check_add_validation,
+    check_add_total_overflow,
+    check_count_parameters,
+    check_start_validation,
+    check_before_start,
+    check_gradient_index,
+    check_gradient_single_use,
+    check_step_without_gradient,
+    check_step_with_unadded_gradient,
+    check_refusal_reasons,
+    check_step_divisor,
+    check_known_answer,
+    check_prng_three_steps,
+    check_determinism,
+  };
   int failures = 0;
-  if (check_create_validation() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_add_validation() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_add_total_overflow() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_count_parameters() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_start_validation() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_before_start() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_gradient_index() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_gradient_single_use() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_step_without_gradient() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_step_with_unadded_gradient() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_step_divisor() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_known_answer() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_prng_three_steps() == EXIT_FAILURE) {
-    failures = failures + 1;
-  }
-  if (check_determinism() == EXIT_FAILURE) {
-    failures = failures + 1;
+  for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+    if (checks[i]() == EXIT_FAILURE) {
+      failures = failures + 1;
+    }
   }
 
   // The tests failed or succeeded.
