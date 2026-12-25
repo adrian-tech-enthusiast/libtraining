@@ -29,6 +29,16 @@
 #define TRAINING_TEST_WEIGHT_DECAY 0.01
 
 /**
+ * The patience of the checks: how many epochs without a better loss.
+ */
+#define TRAINING_TEST_PATIENCE 10
+
+/**
+ * The maximum number of epochs of the checks.
+ */
+#define TRAINING_TEST_MAX_EPOCHS 200
+
+/**
  * A value no expected result holds: buffers the code writes start with it, so
  * a write that goes to the wrong place leaves it behind and fails the check.
  */
@@ -366,13 +376,29 @@ static int check_create_validation(void) {
     {"an infinite weight decay", TRAINING_TEST_LEARNING_RATE, INFINITY},
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-    const struct training_settings settings = {.learning_rate = rows[i].learning_rate, .weight_decay = rows[i].weight_decay};
+    const struct training_settings settings = {.learning_rate = rows[i].learning_rate, .weight_decay = rows[i].weight_decay, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
     struct training *training = training_create(&settings);
     const int is_refused = (training == NULL);
     training_destroy(training);
     failures += unit_test_report("training_create() refuses", is_refused, rows[i].name);
   }
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings no_patience = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = 0, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+  struct training *limited = training_create(&no_patience);
+  failures += unit_test_report("training_create() refuses", limited == NULL, "it refuses a patience of 0");
+  training_destroy(limited);
+  const struct training_settings negative_patience = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = -1, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+  limited = training_create(&negative_patience);
+  failures += unit_test_report("training_create() refuses", limited == NULL, "it refuses a negative patience");
+  training_destroy(limited);
+  const struct training_settings no_max_epochs = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = 0};
+  limited = training_create(&no_max_epochs);
+  failures += unit_test_report("training_create() refuses", limited == NULL, "it refuses a max_epochs of 0");
+  training_destroy(limited);
+  const struct training_settings negative_max_epochs = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = -3};
+  limited = training_create(&negative_max_epochs);
+  failures += unit_test_report("training_create() refuses", limited == NULL, "it refuses a negative max_epochs");
+  training_destroy(limited);
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   failures += unit_test_report("training_create()", training != NULL, "it accepts finite, positive values");
   training_destroy(training);
@@ -390,7 +416,7 @@ static int check_create_validation(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_add_validation(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -438,7 +464,7 @@ static int check_add_validation(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_add_total_overflow(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -465,7 +491,7 @@ static int check_add_total_overflow(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_count_parameters(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   int parameter_count = training_count_parameters(NULL);
   int failures = unit_test_value("training_count_parameters()", (double)parameter_count, 0.0, 0.0);
   struct training *training = training_create(&settings);
@@ -503,7 +529,7 @@ static int check_count_parameters(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_start_validation(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   int training_start_result = training_start(NULL);
   int failures = unit_test_report("training_start()", training_start_result == 1, "it refuses no training");
   struct training *training = training_create(&settings);
@@ -533,7 +559,7 @@ static int check_start_validation(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_before_start(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -569,7 +595,7 @@ static int check_before_start(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_gradient_index(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -609,7 +635,7 @@ static int check_gradient_index(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_gradient_single_use(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -659,7 +685,7 @@ static int check_gradient_single_use(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_step_without_gradient(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -709,7 +735,7 @@ static int check_step_without_gradient(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_step_with_unadded_gradient(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double parameters[] = {1.0, -2.0};
   const double original[] = {1.0, -2.0};
   double expected[] = {1.0, -2.0};
@@ -782,7 +808,7 @@ struct refused_divisor_row {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_step_divisor(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -924,7 +950,7 @@ struct known_answer_fixture {
  *   0 when the training is started, 1 otherwise.
  */
 static int make_known_answer_fixture(struct known_answer_fixture *fixture, double *first_parameters, double *second_parameters, struct reference_group *groups) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return 1;
@@ -1163,7 +1189,7 @@ static int make_prng_fixture(struct prng_fixture *fixture, double *first_paramet
   if (status != 0) {
     return 1;
   }
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return 1;
@@ -1296,7 +1322,7 @@ static int take_scripted_step(struct training *training, const double *first_gra
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_determinism(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0, -1.0, 0.5};
   double first_parameters_again[] = {1.0, -2.0};
@@ -1358,14 +1384,14 @@ static int check_create_refusal_reasons(struct log_recorder *recorder) {
   failures += check_logged_refusal(recorder, "no settings");
   training_destroy(refused);
 
-  const struct training_settings bad_rate = {.learning_rate = 0.0, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings bad_rate = {.learning_rate = 0.0, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   log_recorder_clear(recorder);
   refused = training_create(&bad_rate);
   failures += unit_test_report("training_create()", refused == NULL, "it refuses a learning rate of 0");
   failures += check_logged_refusal(recorder, "learning rate is not finite or not positive");
   training_destroy(refused);
 
-  const struct training_settings bad_decay = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = -0.01};
+  const struct training_settings bad_decay = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = -0.01, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   log_recorder_clear(recorder);
   refused = training_create(&bad_decay);
   failures += unit_test_report("training_create()", refused == NULL, "it refuses a negative weight decay");
@@ -1384,7 +1410,7 @@ static int check_create_refusal_reasons(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_add_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
@@ -1447,7 +1473,7 @@ static int check_add_refusal_reasons(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_start_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   int failures = 0;
   log_recorder_clear(recorder);
   int status = training_start(NULL);
@@ -1498,7 +1524,7 @@ static int check_start_refusal_reasons(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_unstarted_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings for the unstarted checks");
@@ -1596,7 +1622,7 @@ static int check_step_refusal_reasons(struct log_recorder *recorder, struct trai
  *   The number of failed checks.
  */
 static int check_started_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings for the started checks");
@@ -1636,6 +1662,308 @@ static int check_started_refusal_reasons(struct log_recorder *recorder) {
 }
 
 /**
+ * Create and start a training for the epoch checks: sizes 2 and 3.
+ *
+ * The caller keeps the parameter arrays and destroys the training.
+ *
+ * @param double *first_parameters
+ *   The first group's parameters, already at their initial values.
+ * @param double *second_parameters
+ *   The second group's parameters, already at their initial values.
+ * @param int patience
+ *   The patience of the settings.
+ * @param int max_epochs
+ *   The maximum number of epochs of the settings.
+ *
+ * @return struct training*
+ *   The started training, or NULL when a call was refused.
+ */
+static struct training *make_epoch_training(double *first_parameters, double *second_parameters, int patience, int max_epochs) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = patience, .max_epochs = max_epochs};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return NULL;
+  }
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 3, 0);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return NULL;
+  }
+  return training;
+}
+
+/**
+ * One table of losses and the epochs it has to run.
+ */
+struct epoch_limit_row {
+
+  /**
+   * What the row checks, said in plain words.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * The patience of the row's training.
+   *
+   * @var int patience.
+   */
+  int patience;
+
+  /**
+   * The maximum number of epochs of the row's training.
+   *
+   * @var int max_epochs.
+   */
+  int max_epochs;
+
+  /**
+   * How many losses the row holds.
+   *
+   * @var int loss_count.
+   */
+  int loss_count;
+
+  /**
+   * The losses of the row, one per epoch, up to eight.
+   *
+   * @var double losses[8].
+   */
+  double losses[8];
+
+  /**
+   * How many epochs the loop has to count before it stops.
+   *
+   * @var int expected_run.
+   */
+  int expected_run;
+
+  /**
+   * Whether `training_goes_on()` still says yes after the loop.
+   *
+   * @var int expected_goes_on.
+   */
+  int expected_goes_on;
+};
+
+/**
+ * Run one row of losses through `training_goes_on()` and `training_add_epoch()`.
+ *
+ * @param const struct epoch_limit_row *row
+ *   The row to run.
+ *
+ * @return int
+ *   The number of failed checks: 0, 1 or 2.
+ */
+static int run_epoch_limit_row(const struct epoch_limit_row *row) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  struct training *training = make_epoch_training(first_parameters, second_parameters, row->patience, row->max_epochs);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, row->name);
+  }
+  int failures = 0;
+  int epoch = 0;
+  int goes_on = training_goes_on(training);
+  while (goes_on != 0 && epoch < row->loss_count) {
+    int status = training_add_epoch(training, row->losses[epoch]);
+    if (status != 0) {
+      failures += unit_test_report("training_add_epoch()", 0, row->name);
+      break;
+    }
+    epoch = epoch + 1;
+    goes_on = training_goes_on(training);
+  }
+  int final_goes_on = training_goes_on(training);
+  failures += unit_test_report("training: the epoch count", epoch == row->expected_run, row->name);
+  failures += unit_test_report("training: the training goes on", final_goes_on == row->expected_goes_on, row->name);
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks tables of losses: falling, rising, equal, not a number, and the
+ * maximum number of epochs, against the epoch after which the loop ends.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_epoch_limits(void) {
+  const struct epoch_limit_row rows[] = {
+    {"a falling loss runs every epoch", 2, 10, 5, {4.0, 3.0, 2.0, 1.0, 0.5}, 5, 1},
+    {"a rising loss stops after patience epochs", 2, 10, 4, {1.0, 2.0, 3.0, 4.0}, 3, 0},
+    {"an equal loss is not better", 2, 10, 4, {2.0, 2.0, 2.0, 2.0}, 3, 0},
+    {"a loss that is not a number counts against patience", 2, 10, 4, {NAN, 3.0, 4.0, 5.0}, 4, 0},
+    {"a loss that is not a number in the middle counts against patience", 2, 10, 5, {3.0, NAN, 2.0, 3.0, 4.0}, 5, 0},
+    {"an infinite loss is never the best", 1, 10, 3, {INFINITY, 2.0, 3.0}, 1, 0},
+    {"the maximum number of epochs ends the training", 10, 3, 3, {3.0, 2.0, 1.0}, 3, 0},
+    {"patience past the maximum ends at the maximum", 10, 2, 3, {2.0, 1.0, 0.0}, 2, 0},
+    {"patience of 1 stops at the first worse loss", 1, 10, 4, {3.0, 2.0, 1.0, 2.0}, 4, 0},
+    {"a loss that is not a number at the end counts against patience", 2, 10, 4, {2.0, NAN, NAN, 1.0}, 3, 0},
+  };
+  int failures = 0;
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    failures += run_epoch_limit_row(&rows[i]);
+  }
+  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/**
+ * Checks the refusals of `training_add_epoch()` past the patience and past
+ * the maximum number of epochs.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_epoch_limit_refusal_reasons(struct log_recorder *recorder) {
+  int failures = 0;
+  double patience_parameters[] = {1.0, -2.0};
+  double patience_second[] = {3.0, -1.0, 0.5};
+  struct training *patient = make_epoch_training(patience_parameters, patience_second, 1, 10);
+  if (patient == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the patience training");
+  }
+  int status = training_add_epoch(patient, 2.0);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it counts the first epoch");
+  status = training_add_epoch(patient, 3.0);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it counts the worse epoch");
+  int goes_on = training_goes_on(patient);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops after patience epochs");
+  log_recorder_clear(recorder);
+  status = training_add_epoch(patient, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch past the patience");
+  failures += check_logged_refusal(recorder, "no epochs left");
+  training_destroy(patient);
+  double max_parameters[] = {1.0, -2.0};
+  double max_second[] = {3.0, -1.0, 0.5};
+  struct training *limited = make_epoch_training(max_parameters, max_second, 10, 2);
+  if (limited == NULL) {
+    return failures + unit_test_report("make_epoch_training()", 0, "it starts the limited training");
+  }
+  status = training_add_epoch(limited, 2.0);
+  status += training_add_epoch(limited, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it counts two epochs");
+  goes_on = training_goes_on(limited);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops at the maximum number of epochs");
+  log_recorder_clear(recorder);
+  status = training_add_epoch(limited, 0.5);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch past the maximum");
+  failures += check_logged_refusal(recorder, "no epochs left");
+  training_destroy(limited);
+  return failures;
+}
+
+/**
+ * Checks a finish with no best epoch, and the calls after a finish.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_epoch_no_best_refusal_reasons(struct log_recorder *recorder) {
+  int failures = 0;
+  double no_best_parameters[] = {1.0, -2.0};
+  double no_best_second[] = {3.0, -1.0, 0.5};
+  const double no_best_first_original[] = {1.0, -2.0};
+  const double no_best_second_original[] = {3.0, -1.0, 0.5};
+  struct training *no_best = make_epoch_training(no_best_parameters, no_best_second, 3, 10);
+  if (no_best == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the no-best training");
+  }
+  int status = training_add_epoch(no_best, NAN);
+  status += training_add_epoch(no_best, INFINITY);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it counts a loss that is not a number and an infinite one");
+  log_recorder_clear(recorder);
+  status = training_finish(no_best);
+  failures += unit_test_report("training_finish()", status == 1, "it refuses a finish with no best epoch");
+  failures += check_logged_refusal(recorder, "no best epoch");
+  failures += unit_test_identical("training_finish()", no_best_parameters, no_best_first_original, 2);
+  failures += unit_test_identical("training_finish()", no_best_second, no_best_second_original, 3);
+  int goes_on = training_goes_on(no_best);
+  failures += unit_test_report("training_goes_on()", goes_on == 1, "it is not finished when no epoch was the best");
+  status = training_add_epoch(no_best, 2.0);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it counts a better epoch after the refused finish");
+  status = training_finish(no_best);
+  failures += unit_test_report("training_finish()", status == 0, "it finishes once an epoch was the best");
+  goes_on = training_goes_on(no_best);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on after the finish");
+  log_recorder_clear(recorder);
+  status = training_finish(no_best);
+  failures += unit_test_report("training_finish()", status == 1, "it refuses a second finish");
+  failures += check_logged_refusal(recorder, "training already finished");
+  log_recorder_clear(recorder);
+  status = training_add_epoch(no_best, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch after the finish");
+  failures += check_logged_refusal(recorder, "training already finished");
+  training_destroy(no_best);
+  return failures;
+}
+
+/**
+ * Checks the refusals of the epoch calls and the text each one logs.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_epoch_refusal_reasons(struct log_recorder *recorder) {
+  const struct training_settings bad_patience = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = 0, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+  log_recorder_clear(recorder);
+  struct training *refused = training_create(&bad_patience);
+  int failures = unit_test_report("training_create()", refused == NULL, "it refuses a patience of 0");
+  failures += check_logged_refusal(recorder, "patience below 1");
+  training_destroy(refused);
+  const struct training_settings bad_max_epochs = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = 0};
+  log_recorder_clear(recorder);
+  refused = training_create(&bad_max_epochs);
+  failures += unit_test_report("training_create()", refused == NULL, "it refuses a max_epochs of 0");
+  failures += check_logged_refusal(recorder, "max epochs below 1");
+  training_destroy(refused);
+  log_recorder_clear(recorder);
+  int status = training_add_epoch(NULL, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses no training");
+  failures += check_logged_refusal(recorder, "no training");
+  log_recorder_clear(recorder);
+  status = training_finish(NULL);
+  failures += unit_test_report("training_finish()", status == 1, "it refuses no training");
+  failures += check_logged_refusal(recorder, "no training");
+  int goes_on = training_goes_on(NULL);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on for no training");
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+  struct training *unstarted = training_create(&settings);
+  if (unstarted == NULL) {
+    return failures + unit_test_report("training_create()", 0, "it accepts the settings for the unstarted epoch checks");
+  }
+  double unstarted_parameters[] = {1.0, -2.0};
+  status = training_add(unstarted, unstarted_parameters, 2, 1);
+  failures += unit_test_report("training_add()", status == 0, "it accepts one group before the start");
+  goes_on = training_goes_on(unstarted);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on before the start");
+  log_recorder_clear(recorder);
+  status = training_add_epoch(unstarted, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch before the start");
+  failures += check_logged_refusal(recorder, "training not started");
+  log_recorder_clear(recorder);
+  status = training_finish(unstarted);
+  failures += unit_test_report("training_finish()", status == 1, "it refuses a finish before the start");
+  failures += check_logged_refusal(recorder, "training not started");
+  training_destroy(unstarted);
+  failures += check_epoch_limit_refusal_reasons(recorder);
+  failures += check_epoch_no_best_refusal_reasons(recorder);
+  return failures;
+}
+
+/**
  * Checks that every refusal logs one short text saying its reason.
  *
  * The status alone cannot tell a refusal for the wrong reason from the
@@ -1655,6 +1983,7 @@ static int check_refusal_reasons(void) {
   failures += check_start_refusal_reasons(&recorder);
   failures += check_unstarted_refusal_reasons(&recorder);
   failures += check_started_refusal_reasons(&recorder);
+  failures += check_epoch_refusal_reasons(&recorder);
   log_recorder_stop(&recorder);
   if (failures > 0) {
     return EXIT_FAILURE;
@@ -1674,7 +2003,7 @@ static int check_refusal_reasons(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_adamw_step_refusal(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0, -1.0, 0.5};
   double third_parameters[] = {4.0, -3.0};
@@ -1720,6 +2049,133 @@ static int check_adamw_step_refusal(void) {
   return EXIT_SUCCESS;
 }
 
+/**
+ * Save both groups' parameters, filling the saved arrays with the sentinel
+ * first so a copy that misses a value shows instead of passing by luck.
+ *
+ * @param double *first_parameters
+ *   The first group's parameters.
+ * @param double *first_saved
+ *   Where the first group's parameters are saved.
+ * @param double *second_parameters
+ *   The second group's parameters.
+ * @param double *second_saved
+ *   Where the second group's parameters are saved.
+ */
+static void save_epoch_parameters(double *first_parameters, double *first_saved, double *second_parameters, double *second_saved) {
+  fill_with_sentinel(first_saved, 2);
+  fill_with_sentinel(second_saved, 3);
+  for (int i = 0; i < 2; i++) {
+    first_saved[i] = first_parameters[i];
+  }
+  for (int i = 0; i < 3; i++) {
+    second_saved[i] = second_parameters[i];
+  }
+}
+
+/**
+ * Checks that `training_finish()` restores the best epoch's parameters,
+ * bit for bit, after worse and equal epochs.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_best_parameters_restored(void) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double first_best[] = {0.0, 0.0};
+  double second_best[] = {0.0, 0.0, 0.0};
+  struct training *training = make_epoch_training(first_parameters, second_parameters, 2, 10);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the training");
+  }
+  const double first_gradients[][2] = {{0.5, -0.25}, {-1.0, 0.75}, {2.0, -1.0}, {-0.5, 2.0}};
+  const double second_gradients[][3] = {{0.25, -1.0, 0.75}, {-0.5, 1.0, -0.25}, {1.0, 0.5, -1.0}, {0.75, -0.25, 1.0}};
+  const double losses[] = {2.0, 1.0, 1.5, 1.0};
+  int failures = 0;
+  for (int epoch = 0; epoch < 4; epoch++) {
+    int status = take_scripted_step(training, first_gradients[epoch], second_gradients[epoch]);
+    failures += unit_test_report("take_scripted_step()", status == 0, "it takes the epoch's step");
+    status = training_add_epoch(training, losses[epoch]);
+    failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch");
+    if (epoch == 1) {
+      save_epoch_parameters(first_parameters, first_best, second_parameters, second_best);
+    }
+  }
+  int goes_on = training_goes_on(training);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops after the equal epoch reaches the patience");
+  const int finish_status = training_finish(training);
+  failures += unit_test_report("training_finish()", finish_status == 0, "it finishes");
+  failures += unit_test_identical("training_finish()", first_parameters, first_best, 2);
+  failures += unit_test_identical("training_finish()", second_parameters, second_best, 3);
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Run three epochs of one training with the given losses, saving the
+ * parameters at one epoch, and check that the finish restores them.
+ *
+ * @param const double losses[]
+ *   The three epochs' losses.
+ * @param int save_epoch
+ *   The epoch whose parameters the finish has to restore.
+ * @param const double first_gradients[][2]
+ *   The first group's gradient of each epoch.
+ * @param const double second_gradients[][3]
+ *   The second group's gradient of each epoch.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int run_limit_epoch_training(const double losses[], int save_epoch, const double first_gradients[][2], const double second_gradients[][3]) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double first_saved[] = {0.0, 0.0};
+  double second_saved[] = {0.0, 0.0, 0.0};
+  struct training *training = make_epoch_training(first_parameters, second_parameters, 10, 3);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the training");
+  }
+  int failures = 0;
+  for (int epoch = 0; epoch < 3; epoch++) {
+    int status = take_scripted_step(training, first_gradients[epoch], second_gradients[epoch]);
+    status += training_add_epoch(training, losses[epoch]);
+    failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch");
+    if (epoch == save_epoch) {
+      save_epoch_parameters(first_parameters, first_saved, second_parameters, second_saved);
+    }
+  }
+  int goes_on = training_goes_on(training);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops at the maximum number of epochs");
+  int finish_status = training_finish(training);
+  failures += unit_test_report("training_finish()", finish_status == 0, "it finishes and restores the saved epoch");
+  failures += unit_test_identical("training_finish()", first_parameters, first_saved, 2);
+  failures += unit_test_identical("training_finish()", second_parameters, second_saved, 3);
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks the best epoch when it is the last allowed one, and when a later
+ * epoch is worse than the best one.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_best_epoch_at_the_limit(void) {
+  const double first_gradients[][2] = {{0.5, -0.25}, {-1.0, 0.75}, {2.0, -1.0}};
+  const double second_gradients[][3] = {{0.25, -1.0, 0.75}, {-0.5, 1.0, -0.25}, {1.0, 0.5, -1.0}};
+  const double last_losses[] = {3.0, 2.0, 1.0};
+  const double worse_losses[] = {3.0, 2.0, 4.0};
+  int failures = run_limit_epoch_training(last_losses, 2, first_gradients, second_gradients);
+  failures += run_limit_epoch_training(worse_losses, 1, first_gradients, second_gradients);
+  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 /** {@inheritdoc} */
 int run_training_unit_tests(void) {
   // Show friendly message.
@@ -1743,6 +2199,9 @@ int run_training_unit_tests(void) {
     check_known_answer,
     check_prng_three_steps,
     check_determinism,
+    check_epoch_limits,
+    check_best_parameters_restored,
+    check_best_epoch_at_the_limit,
   };
   int failures = 0;
   for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
