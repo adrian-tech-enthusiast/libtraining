@@ -777,6 +777,75 @@ static int check_step_with_unadded_gradient(void) {
 }
 
 /**
+ * Check the gradient of the last step: it is the batch's divided sum, for each
+ * group its own, also after the training is finished, and the next batch
+ * starts at 0 again.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_step_gradient(void) {
+  struct training *training = training_create(&training_test_settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0};
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 1, 0);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts two groups");
+  }
+
+  // The values and their sums are exact in a double. The divisors aren't 1, so a
+  // sum that isn't divided is another number.
+  const double first_gradients[][2] = {{0.5, -0.25}, {1.5, 0.75}};
+  const double second_gradients[][1] = {{-3.0}, {1.0}};
+  const double first_batch_first[] = {0.5, 0.125};
+  const double first_batch_second[] = {-0.5};
+  const double second_batch_first[] = {0.25, -0.125};
+  const double second_batch_second[] = {-1.5};
+  int failures = 0;
+  for (int example = 0; example < 2; example++) {
+    status = write_gradient(training, 0, first_gradients[example], 2);
+    status += write_gradient(training, 1, second_gradients[example], 1);
+    failures += unit_test_report("training_add_gradients()", status == 0, "it adds the example");
+  }
+  status = training_step(training, 4.0);
+  failures += unit_test_report("training_step()", status == 0, "it steps the first batch");
+  const double *first_step = training_step_gradient(training, 0);
+  const double *second_step = training_step_gradient(training, 1);
+  failures += unit_test_identical("training_step_gradient(): the first group", first_step, first_batch_first, 2);
+  failures += unit_test_identical("training_step_gradient(): the second group", second_step, first_batch_second, 1);
+
+  // A buffer that is asked for doesn't end it; a gradient that is added does, for its
+  // own group only.
+  double *buffer = training_gradient(training, 0);
+  first_step = training_step_gradient(training, 0);
+  failures += unit_test_report("training_step_gradient()", (buffer != NULL) && (first_step != NULL), "it stays while the next example is written");
+  status = write_gradient(training, 0, first_gradients[0], 2);
+  first_step = training_step_gradient(training, 0);
+  second_step = training_step_gradient(training, 1);
+  failures += unit_test_report("training_step_gradient()", (status == 0) && (first_step == NULL), "it ends with the group's next gradient");
+  failures += unit_test_identical("training_step_gradient(): the group without a new gradient", second_step, first_batch_second, 1);
+
+  // The second batch has only one example, and nothing of the first batch.
+  status = write_gradient(training, 1, second_gradients[0], 1);
+  status += training_step(training, 2.0);
+  status += training_add_epoch(training, 1.0);
+  status += training_finish(training);
+  failures += unit_test_report("training_step()", status == 0, "it steps the second batch, and the training ends");
+  first_step = training_step_gradient(training, 0);
+  second_step = training_step_gradient(training, 1);
+  failures += unit_test_identical("training_step_gradient(): the first group's second batch", first_step, second_batch_first, 2);
+  failures += unit_test_identical("training_step_gradient(): the second group's second batch", second_step, second_batch_second, 1);
+  training_destroy(training);
+  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/**
  * One divisor that `training_step()` must refuse.
  */
 struct refused_divisor_row {
@@ -1551,6 +1620,16 @@ static int check_unstarted_refusal_reasons(struct log_recorder *recorder) {
   status = training_step(NULL, 1.0);
   failures += unit_test_report("training_step()", status == 1, "it refuses a step for no training");
   failures += check_logged_refusal(recorder, "no training");
+
+  log_recorder_clear(recorder);
+  const double *step_gradient = training_step_gradient(training, 0);
+  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it gives none before the start");
+  failures += check_logged_refusal(recorder, "training not started");
+
+  log_recorder_clear(recorder);
+  step_gradient = training_step_gradient(NULL, 0);
+  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it gives none for no training");
+  failures += check_logged_refusal(recorder, "no training");
   training_destroy(training);
   return failures;
 }
@@ -1690,6 +1769,21 @@ static int check_started_refusal_reasons(struct log_recorder *recorder) {
   status = training_add_gradients(training, -1);
   failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a negative index");
   failures += check_logged_refusal(recorder, "group index out of range");
+
+  log_recorder_clear(recorder);
+  const double *step_gradient = training_step_gradient(training, -1);
+  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it refuses a negative index");
+  failures += check_logged_refusal(recorder, "group index out of range");
+
+  log_recorder_clear(recorder);
+  step_gradient = training_step_gradient(training, 1);
+  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it refuses an index past the list");
+  failures += check_logged_refusal(recorder, "group index out of range");
+
+  log_recorder_clear(recorder);
+  step_gradient = training_step_gradient(training, 0);
+  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it gives none before the first step");
+  failures += check_logged_refusal(recorder, "no step since the last gradient");
 
   failures += check_step_refusal_reasons(recorder, training);
   training_destroy(training);
@@ -2231,6 +2325,7 @@ int run_training_unit_tests(void) {
     check_gradient_single_use,
     check_step_without_gradient,
     check_step_with_unadded_gradient,
+    check_step_gradient,
     check_refusal_reasons,
     check_adamw_step_refusal,
     check_step_divisor,
