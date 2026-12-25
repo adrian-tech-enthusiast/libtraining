@@ -269,9 +269,10 @@ int training_goes_on(const struct training *training);
  *
  * The caller calls this once per epoch, after the epoch's steps, with
  * the loss on the held-out examples. A loss is the best when it is
- * strictly below every earlier one: an equal loss is not better, and
- * neither is one that is not a number or is infinite, because the best
- * loss starts at +infinity and only a smaller loss replaces it. A
+ * finite and strictly below every earlier one: an equal loss is not
+ * better, and neither is one that is not a number or is infinite, of
+ * either sign, because only a finite loss below the best so far
+ * replaces it. A
  * better loss copies every group's parameters into its best-parameters
  * array and resets the count of epochs since the best; any other loss
  * increases that count by one.

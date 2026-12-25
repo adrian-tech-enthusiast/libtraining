@@ -1799,6 +1799,7 @@ static int check_epoch_limits(void) {
     {"a loss that is not a number counts against patience", 2, 10, 4, {NAN, 3.0, 4.0, 5.0}, 4, 0},
     {"a loss that is not a number in the middle counts against patience", 2, 10, 5, {3.0, NAN, 2.0, 3.0, 4.0}, 5, 0},
     {"an infinite loss is never the best", 1, 10, 3, {INFINITY, 2.0, 3.0}, 1, 0},
+    {"a loss of minus infinity is never the best", 1, 10, 3, {-INFINITY, -5.0, -4.0}, 1, 0},
     {"the maximum number of epochs ends the training", 10, 3, 3, {3.0, 2.0, 1.0}, 3, 0},
     {"patience past the maximum ends at the maximum", 10, 2, 3, {2.0, 1.0, 0.0}, 2, 0},
     {"patience of 1 stops at the first worse loss", 1, 10, 4, {3.0, 2.0, 1.0, 2.0}, 4, 0},
@@ -2160,8 +2161,9 @@ static int run_limit_epoch_training(const double losses[], int save_epoch, const
 }
 
 /**
- * Checks the best epoch when it is the last allowed one, and when a later
- * epoch is worse than the best one.
+ * Checks the best epoch when it is the last allowed one, when a later
+ * epoch is worse than the best one, and when a loss of minus infinity is
+ * followed by a finite one, which is then the best one restored.
  *
  * @return int
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
@@ -2171,8 +2173,10 @@ static int check_best_epoch_at_the_limit(void) {
   const double second_gradients[][3] = {{0.25, -1.0, 0.75}, {-0.5, 1.0, -0.25}, {1.0, 0.5, -1.0}};
   const double last_losses[] = {3.0, 2.0, 1.0};
   const double worse_losses[] = {3.0, 2.0, 4.0};
+  const double minus_infinity_losses[] = {-INFINITY, -5.0, -4.0};
   int failures = run_limit_epoch_training(last_losses, 2, first_gradients, second_gradients);
   failures += run_limit_epoch_training(worse_losses, 1, first_gradients, second_gradients);
+  failures += run_limit_epoch_training(minus_infinity_losses, 1, first_gradients, second_gradients);
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 

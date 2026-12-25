@@ -662,7 +662,7 @@ int training_add_epoch(struct training *training, double loss) {
   // Count the epoch. The limit check above leaves room for both counts, so
   // neither can pass its limit here.
   training->epoch_count = training->epoch_count + 1;
-  if (loss < training->best_loss) {
+  if (isfinite(loss) != 0 && loss < training->best_loss) {
     // A strictly better loss: snapshot every group's parameters, bit for
     // bit, and reset the count of epochs since the best.
     training->best_loss = loss;
@@ -674,9 +674,10 @@ int training_add_epoch(struct training *training, double loss) {
     }
     return 0;
   }
-  // An equal, worse, not-a-number or infinite loss is not better: the best
-  // loss starts at +infinity, so the comparison above keeps all of them
-  // out, and each one counts against the patience.
+  // An equal, worse, not-a-number or infinite loss is not better: the
+  // finiteness test keeps not-a-number and both infinities out, and the
+  // best loss starts at +infinity, so an equal loss is out too; each one
+  // counts against the patience.
   training->epochs_since_best = training->epochs_since_best + 1;
   return 0;
 }
