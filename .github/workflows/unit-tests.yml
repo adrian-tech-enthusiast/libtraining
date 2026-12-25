@@ -1,0 +1,30 @@
+name: Unit Testing
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    uses: adrian-tech-enthusiast/c-library-ci/.github/workflows/checks.yml@9b54c5fe61fef1f69119f60550c14a81fe2696e1  # v1.15.0
+
+  # The one check a rule on main waits for: a job of its own, because GitHub
+  # shows the shared ones under other names. Without always(), a failed check
+  # would skip it, and GitHub counts a skipped job as passed.
+  required:
+    name: Run Unit Testing
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every check passed
+        run: |
+          test "${{ needs.checks.result }}" = "success";
