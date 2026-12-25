@@ -135,11 +135,19 @@ static void training_zero_array(double *values, int count) {
 }
 
 /**
- * Log a refusal and return 1, the value every refusal gives.
+ * Log a refusal. The text says which reason it was. The logger stays
+ * silent until a program adds a destination, so a program that never
+ * asks for messages sees nothing.
  *
- * The text says which reason it was. The logger stays silent until a
- * program adds a destination, so a program that never asks for messages
- * sees nothing.
+ * @param const char *reason
+ *   One short text for the reason.
+ */
+static void training_log_refusal(const char *reason) {
+  logger_log(LOGGER_ERROR, "training", reason, 0);
+}
+
+/**
+ * Log a refusal and return 1, the value every refusal gives.
  *
  * @param const char *reason
  *   One short text for the reason.
@@ -148,7 +156,7 @@ static void training_zero_array(double *values, int count) {
  *   Always 1.
  */
 static int training_refuse(const char *reason) {
-  logger_log(LOGGER_ERROR, "training", reason, 0);
+  training_log_refusal(reason);
   return 1;
 }
 
@@ -275,22 +283,22 @@ struct training *training_create(const struct training_settings *settings) {
   // Validate the settings: a comparison lets "not a number" through, so
   // isfinite() is asked first.
   if (settings == NULL) {
-    training_refuse("no settings");
+    training_log_refusal("no settings");
     return NULL;
   }
   if (!isfinite(settings->learning_rate) || settings->learning_rate <= 0.0) {
-    training_refuse("learning rate is not finite or not positive");
+    training_log_refusal("learning rate is not finite or not positive");
     return NULL;
   }
   if (!isfinite(settings->weight_decay) || settings->weight_decay < 0.0) {
-    training_refuse("weight decay is not finite or negative");
+    training_log_refusal("weight decay is not finite or negative");
     return NULL;
   }
 
   // Allocate the training object.
   struct training *training = allocator_allocate(1, sizeof(*training));
   if (training == NULL) {
-    training_refuse("no memory");
+    training_log_refusal("no memory");
     return NULL;
   }
 
@@ -435,15 +443,15 @@ int training_start(struct training *training) {
 double *training_gradient(struct training *training, int group_index) {
   // Validate the training, the start, and the index.
   if (training == NULL) {
-    training_refuse("no training");
+    training_log_refusal("no training");
     return NULL;
   }
   if (training->is_started == 0) {
-    training_refuse("training not started");
+    training_log_refusal("training not started");
     return NULL;
   }
   if (training_group_index_is_valid(training, group_index) == 0) {
-    training_refuse("group index out of range");
+    training_log_refusal("group index out of range");
     return NULL;
   }
 
