@@ -2096,11 +2096,11 @@ static int check_best_parameters_restored(void) {
   for (int epoch = 0; epoch < 4; epoch++) {
     int status = take_scripted_step(training, first_gradients[epoch], second_gradients[epoch]);
     failures += unit_test_report("take_scripted_step()", status == 0, "it takes the epoch's step");
-    status = training_add_epoch(training, losses[epoch]);
-    failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch");
     if (epoch == 1) {
       save_epoch_parameters(first_parameters, first_best, second_parameters, second_best);
     }
+    status = training_add_epoch(training, losses[epoch]);
+    failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch");
   }
   int goes_on = training_goes_on(training);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops after the equal epoch reaches the patience");
@@ -2143,11 +2143,11 @@ static int run_limit_epoch_training(const double losses[], int save_epoch, const
   int failures = 0;
   for (int epoch = 0; epoch < 3; epoch++) {
     int status = take_scripted_step(training, first_gradients[epoch], second_gradients[epoch]);
-    status += training_add_epoch(training, losses[epoch]);
-    failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch");
     if (epoch == save_epoch) {
       save_epoch_parameters(first_parameters, first_saved, second_parameters, second_saved);
     }
+    status += training_add_epoch(training, losses[epoch]);
+    failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch");
   }
   int goes_on = training_goes_on(training);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops at the maximum number of epochs");
