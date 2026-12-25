@@ -28,6 +28,9 @@
  * @see https://arxiv.org/abs/1412.6980
  *   Kingma, D. P. and Ba, J. (2015). Adam: A Method for Stochastic
  *   Optimization. International Conference on Learning Representations.
+ * @see https://www.deeplearningbook.org/contents/regularization.html
+ *   Goodfellow, I., Bengio, Y. and Courville, A. (2016). Deep Learning.
+ *   MIT Press, section 7.8, algorithm 7.1.
  */
 
 #ifndef TRAINING_H
@@ -35,7 +38,9 @@
 
 /**
  * The settings of one training: the learning rate and the weight decay that
- * apply to every group that takes the weight decay.
+ * apply to every group that takes the weight decay, and the two limits of
+ * the early stopping: how many epochs without a better loss are allowed,
+ * and how many epochs there are at most.
  *
  * `training_create()` copies this value, so the caller keeps its own copy.
  */
@@ -57,6 +62,23 @@ struct training_settings {
    * @var double weight_decay.
    */
   double weight_decay;
+
+  /**
+   * How many epochs without a better held-out loss are allowed before
+   * `training_goes_on()` stops the training, set at create: at least 1.
+   * It may exceed `max_epochs`, in which case `max_epochs` ends the
+   * training first.
+   *
+   * @var int patience.
+   */
+  int patience;
+
+  /**
+   * How many epochs there are at most, set at create: at least 1.
+   *
+   * @var int max_epochs.
+   */
+  int max_epochs;
 };
 
 /**
@@ -78,13 +100,14 @@ struct training;
  * needs.
  *
  * @param const struct training_settings *settings
- *   The learning rate and the weight decay of the training.
+ *   The learning rate, the weight decay and the early-stopping limits of
+ *   the training.
  *
  * @return struct training*
  *   The new training, which `training_destroy()` frees. NULL when `settings`
  *   is NULL, when the learning rate is not finite or is 0 or negative, when
- *   the weight decay is not finite or is negative, or when the memory is
- *   missing.
+ *   the weight decay is not finite or is negative, when `patience` or
+ *   `max_epochs` is below 1, or when the memory is missing.
  */
 struct training *training_create(const struct training_settings *settings);
 
@@ -131,9 +154,10 @@ int training_add(struct training *training, double *parameters, int parameter_co
  *
  * After this call, no group can be added, and nothing is allocated again
  * until `training_destroy()`. Each group gets one gradient sum at zero, one
- * gradient buffer for one example at zero, and one AdamW state with the
- * settings' learning rate and with the settings' weight decay, or 0 for a
- * group that does not take the weight decay.
+ * gradient buffer for one example at zero, one best-parameters array at
+ * zero, and one AdamW state with the settings' learning rate and with the
+ * settings' weight decay, or 0 for a group that does not take the weight
+ * decay.
  *
  * @param struct training *training
  *   The training, not started yet, with at least one group.
@@ -218,6 +242,79 @@ int training_add_gradients(struct training *training, int group_index);
  *   Loshchilov and Hutter, 2019, algorithm 2.
  */
 int training_step(struct training *training, double divisor);
+
+/**
+ * Tell whether another epoch comes.
+ *
+ * The training goes on while it is started, not finished, fewer than
+ * `max_epochs` epochs have been counted, and fewer than `patience`
+ * epochs since the best loss have been counted. A training that is not
+ * started, or is finished, does not go on.
+ *
+ * @param const struct training *training
+ *   The training.
+ *
+ * @return int
+ *   1 when another epoch comes, otherwise 0, including for a NULL
+ *   training. Nothing is logged.
+ *
+ * @see https://www.deeplearningbook.org/contents/regularization.html
+ *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
+ */
+int training_goes_on(const struct training *training);
+
+/**
+ * Count one epoch with its held-out loss, and keep the parameters when
+ * the loss is the best so far.
+ *
+ * The caller calls this once per epoch, after the epoch's steps, with
+ * the loss on the held-out examples. A loss is the best when it is
+ * finite and strictly below every earlier one: an equal loss is not
+ * better, and neither is one that is not a number or is infinite, of
+ * either sign, because only a finite loss below the best so far
+ * replaces it. A
+ * better loss copies every group's parameters into its best-parameters
+ * array and resets the count of epochs since the best; any other loss
+ * increases that count by one.
+ *
+ * @param struct training *training
+ *   The training, started and not finished.
+ * @param double loss
+ *   The epoch's loss on the held-out examples.
+ *
+ * @return int
+ *   0 on success, 1 when `training` is NULL, the training is not
+ *   started, the training is already finished, or no epoch is left:
+ *   `max_epochs` epochs have been counted, or `patience` epochs since
+ *   the best loss have been counted. Nothing changes on a refusal.
+ *
+ * @see https://www.deeplearningbook.org/contents/regularization.html
+ *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
+ */
+int training_add_epoch(struct training *training, double loss);
+
+/**
+ * Give the model the parameters of the best epoch back.
+ *
+ * Every group's best-parameters array is copied back into the caller's
+ * parameters, bit for bit, and the training is marked finished:
+ * `training_goes_on()` then returns 0 and `training_add_epoch()` is
+ * refused. A refusal changes nothing, and when no epoch was the best
+ * the parameters are left as they are and the training is not marked
+ * finished, so a later epoch can still become the best.
+ *
+ * @param struct training *training
+ *   The training, started and not finished.
+ *
+ * @return int
+ *   0 on success, 1 when `training` is NULL, the training is not
+ *   started, the training is already finished, or no epoch was the
+ *   best.
+ *
+ * @see https://www.deeplearningbook.org/contents/regularization.html
+ *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
+ */
+int training_finish(struct training *training);
 
 /**
  * Give the number of parameters of all groups of a training.

@@ -59,7 +59,7 @@ struct allocating_job {
  *   How the job ended.
  */
 static enum job_result make_started_training(void) {
-  const struct training_settings settings = {.learning_rate = 0.1, .weight_decay = 0.01};
+  const struct training_settings settings = {.learning_rate = 0.1, .weight_decay = 0.01, .patience = 10, .max_epochs = 200};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return JOB_REFUSED;
@@ -106,7 +106,7 @@ static enum job_result make_started_training(void) {
  *   How the job ended.
  */
 static enum job_result add_three_groups(void) {
-  const struct training_settings settings = {.learning_rate = 0.1, .weight_decay = 0.01};
+  const struct training_settings settings = {.learning_rate = 0.1, .weight_decay = 0.01, .patience = 10, .max_epochs = 200};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return JOB_REFUSED;
@@ -271,7 +271,7 @@ static int check_job(const struct allocating_job *job, struct allocator_counter 
  *   The training, or NULL when a call was refused.
  */
 static struct training *make_two_group_training(double *first_parameters, double *second_parameters) {
-  const struct training_settings settings = {.learning_rate = 0.1, .weight_decay = 0.01};
+  const struct training_settings settings = {.learning_rate = 0.1, .weight_decay = 0.01, .patience = 10, .max_epochs = 200};
   struct training *training = training_create(&settings);
   if (training == NULL) {
     return NULL;
@@ -388,7 +388,7 @@ static int check_start_retry(struct allocator_counter *counter) {
 /** {@inheritdoc} */
 int run_allocation_unit_tests(struct allocator_counter *counter) {
   const struct allocating_job jobs[] = {
-    {"training_create(), two adds, training_start() and one step", make_started_training, 13},
+    {"training_create(), two adds, training_start() and one step", make_started_training, 15},
     {"training_create() and three adds", add_three_groups, 4}
   };
   int failure_count = 0;

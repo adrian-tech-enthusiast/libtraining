@@ -9,7 +9,9 @@
  * divisor and its refusal without a gradient, a known-answer run over two
  * groups with and without weight decay, and a three-step run over groups of
  * sizes 3, 2 and 3 against an independent reference, with the same input
- * giving bit-identical results.
+ * giving bit-identical results, and the early stopping: the patience and
+ * maximum-epoch limits, the best epoch's parameters restored bit for bit,
+ * and the refusals of the epoch calls.
  *
  * @return int
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.

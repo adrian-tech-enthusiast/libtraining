@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 #include <adamw.h>
 #include <allocator.h>
 #include <logger.h>
@@ -55,6 +56,14 @@ struct training_group {
    * @var double *gradient.
    */
   double *gradient;
+
+  /**
+   * A copy of the parameters of the best epoch so far, one value per
+   * parameter; NULL until `training_start()`.
+   *
+   * @var double *best_parameters.
+   */
+  double *best_parameters;
 
   /**
    * The group's AdamW state; NULL until `training_start()`.
@@ -118,6 +127,41 @@ struct training {
    * @var int is_started.
    */
   int is_started;
+
+  /**
+   * How many epochs `training_add_epoch()` has counted.
+   *
+   * @var int epoch_count.
+   */
+  int epoch_count;
+
+  /**
+   * How many epochs since the best loss have been counted.
+   *
+   * @var int epochs_since_best.
+   */
+  int epochs_since_best;
+
+  /**
+   * The best held-out loss so far, +infinity before the first epoch.
+   *
+   * @var double best_loss.
+   */
+  double best_loss;
+
+  /**
+   * 1 once an epoch has been the best.
+   *
+   * @var int has_best.
+   */
+  int has_best;
+
+  /**
+   * 1 once `training_finish()` has restored the best parameters.
+   *
+   * @var int is_finished.
+   */
+  int is_finished;
 };
 
 /**
@@ -175,6 +219,8 @@ static void training_free_group_workspace(struct training_group *group) {
   group->gradient_sum = NULL;
   allocator_free(group->gradient);
   group->gradient = NULL;
+  allocator_free(group->best_parameters);
+  group->best_parameters = NULL;
   adamw_state_destroy(group->state);
   group->state = NULL;
   group->has_gradient = 0;
@@ -253,16 +299,20 @@ static int training_any_gradient_waiting(const struct training *training) {
  *   `training_start()` logs the refusal.
  */
 static int training_start_group(struct training *training, struct training_group *group) {
-  // Allocate the sum and the gradient buffer, at zero.
+  // Allocate the sum, the gradient buffer and the best-parameters copy, at
+  // zero: the copy is written on the first better epoch, and read only
+  // after one has been counted.
   size_t value_count = (size_t)group->parameter_count;
   group->gradient_sum = allocator_allocate(value_count, sizeof(double));
   group->gradient = allocator_allocate(value_count, sizeof(double));
-  if (group->gradient_sum == NULL || group->gradient == NULL) {
+  group->best_parameters = allocator_allocate(value_count, sizeof(double));
+  if (group->gradient_sum == NULL || group->gradient == NULL || group->best_parameters == NULL) {
     training_free_group_workspace(group);
     return 1;
   }
   training_zero_array(group->gradient_sum, group->parameter_count);
   training_zero_array(group->gradient, group->parameter_count);
+  training_zero_array(group->best_parameters, group->parameter_count);
 
   // Allocate the AdamW state with the group's decay: the settings' value, or
   // 0 for a group that does not take the weight decay.
@@ -294,6 +344,14 @@ struct training *training_create(const struct training_settings *settings) {
     training_log_refusal("weight decay is not finite or negative");
     return NULL;
   }
+  if (settings->patience < 1) {
+    training_log_refusal("patience below 1");
+    return NULL;
+  }
+  if (settings->max_epochs < 1) {
+    training_log_refusal("max epochs below 1");
+    return NULL;
+  }
 
   // Allocate the training object.
   struct training *training = allocator_allocate(1, sizeof(*training));
@@ -308,6 +366,11 @@ struct training *training_create(const struct training_settings *settings) {
   training->group_count = 0;
   training->group_capacity = 0;
   training->is_started = 0;
+  training->epoch_count = 0;
+  training->epochs_since_best = 0;
+  training->best_loss = INFINITY;
+  training->has_best = 0;
+  training->is_finished = 0;
   return training;
 }
 
@@ -342,7 +405,7 @@ void training_destroy(struct training *training) {
  * @return int
  *   0 when the arguments are valid, 1 when one is refused.
  */
-static int training_add_arguments_are_valid(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
+static int training_check_add_arguments(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   if (training == NULL) {
     return training_refuse("no training");
   }
@@ -364,7 +427,7 @@ static int training_add_arguments_are_valid(struct training *training, double *p
 /** {@inheritdoc} */
 int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   // Validate the arguments: pointers, count, decay flag, and the start.
-  if (training_add_arguments_are_valid(training, parameters, parameter_count, use_weight_decay) != 0) {
+  if (training_check_add_arguments(training, parameters, parameter_count, use_weight_decay) != 0) {
     return 1;
   }
 
@@ -404,6 +467,7 @@ int training_add(struct training *training, double *parameters, int parameter_co
   group->use_weight_decay = use_weight_decay;
   group->gradient_sum = NULL;
   group->gradient = NULL;
+  group->best_parameters = NULL;
   group->state = NULL;
   group->has_gradient = 0;
   group->gradient_ready = 0;
@@ -522,6 +586,124 @@ int training_step(struct training *training, double divisor) {
     training_zero_array(group->gradient_sum, group->parameter_count);
     group->has_gradient = 0;
   }
+  return 0;
+}
+
+/**
+ * Tell whether no epoch is left: the maximum number of epochs has been
+ * counted, or `patience` epochs since the best loss have been counted.
+ *
+ * @param const struct training *training
+ *   The training.
+ *
+ * @return int
+ *   1 when no epoch is left, otherwise 0.
+ */
+static int training_epoch_limit_reached(const struct training *training) {
+  if (training->epoch_count >= training->settings.max_epochs) {
+    return 1;
+  }
+  if (training->epochs_since_best >= training->settings.patience) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * Copy one group's parameters from one array to another, bit for bit.
+ *
+ * @param struct training_group *group
+ *   The group, whose parameter count sizes the copy.
+ * @param const double *from
+ *   The array to copy from, `parameter_count` values.
+ * @param double *to
+ *   The array to copy into, `parameter_count` values.
+ */
+static void training_copy_group_parameters(struct training_group *group, const double *from, double *to) {
+  // Copy the whole array at once, so the bits come over unchanged.
+  size_t byte_count = (size_t)group->parameter_count * sizeof(double);
+  memcpy(to, from, byte_count);
+}
+
+/** {@inheritdoc} */
+int training_goes_on(const struct training *training) {
+  // A training that is not started, or is finished, does not go on.
+  if (training == NULL) {
+    return 0;
+  }
+  if (training->is_started == 0) {
+    return 0;
+  }
+  if (training->is_finished != 0) {
+    return 0;
+  }
+  if (training_epoch_limit_reached(training) != 0) {
+    return 0;
+  }
+  return 1;
+}
+
+/** {@inheritdoc} */
+int training_add_epoch(struct training *training, double loss) {
+  // Validate the training, the start, the finish, and that an epoch is left.
+  if (training == NULL) {
+    return training_refuse("no training");
+  }
+  if (training->is_started == 0) {
+    return training_refuse("training not started");
+  }
+  if (training->is_finished != 0) {
+    return training_refuse("training already finished");
+  }
+  if (training_epoch_limit_reached(training) != 0) {
+    return training_refuse("no epochs left");
+  }
+
+  // Count the epoch. The limit check above leaves room for both counts, so
+  // neither can pass its limit here.
+  training->epoch_count = training->epoch_count + 1;
+  if (isfinite(loss) != 0 && loss < training->best_loss) {
+    // A strictly better loss: snapshot every group's parameters, bit for
+    // bit, and reset the count of epochs since the best.
+    training->best_loss = loss;
+    training->epochs_since_best = 0;
+    training->has_best = 1;
+    for (size_t i = 0; i < training->group_count; i++) {
+      struct training_group *group = &training->groups[i];
+      training_copy_group_parameters(group, group->parameters, group->best_parameters);
+    }
+    return 0;
+  }
+  // An equal, worse, not-a-number or infinite loss is not better: the
+  // finiteness test keeps not-a-number and both infinities out, and the
+  // best loss starts at +infinity, so an equal loss is out too; each one
+  // counts against the patience.
+  training->epochs_since_best = training->epochs_since_best + 1;
+  return 0;
+}
+
+/** {@inheritdoc} */
+int training_finish(struct training *training) {
+  // Validate the training, the start, the finish, and that an epoch was best.
+  if (training == NULL) {
+    return training_refuse("no training");
+  }
+  if (training->is_started == 0) {
+    return training_refuse("training not started");
+  }
+  if (training->is_finished != 0) {
+    return training_refuse("training already finished");
+  }
+  if (training->has_best == 0) {
+    return training_refuse("no best epoch");
+  }
+
+  // Restore every group's best parameters, bit for bit, then finish.
+  for (size_t i = 0; i < training->group_count; i++) {
+    struct training_group *group = &training->groups[i];
+    training_copy_group_parameters(group, group->best_parameters, group->parameters);
+  }
+  training->is_finished = 1;
   return 0;
 }
 
