@@ -104,7 +104,9 @@ error, so the gradient of one example is the error times `x` for the weight
 and the error for the bias. Each epoch is one batch, the loss on the
 held-out examples is counted with `training_add_epoch()`, and the loop
 ends on `training_goes_on()`, after which `training_finish()` restores
-the best epoch's parameters:
+the best epoch's parameters. The patience is 50 because the held-out
+loss swings for many epochs before it settles near the line, so a
+smaller patience would stop on a swing far from it:
 
 ```c
 #include <stdio.h>
@@ -112,7 +114,7 @@ the best epoch's parameters:
 #include <training.h>
 
 int main(void) {
-  const struct training_settings settings = {.learning_rate = 0.05, .weight_decay = 0.01, .patience = 10, .max_epochs = 200};
+  const struct training_settings settings = {.learning_rate = 0.05, .weight_decay = 0.01, .patience = 50, .max_epochs = 5000};
   double weight = 0.0;
   double bias = 0.0;
   struct training *training = training_create(&settings);
@@ -198,7 +200,7 @@ int main(void) {
 It prints:
 
 ```text
-weight: 1.756102, bias: 1.517543
+weight: 1.998740, bias: 1.001891
 ```
 
 ### Compiling
