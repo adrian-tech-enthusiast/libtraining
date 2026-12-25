@@ -9,6 +9,7 @@
 #include <prng.h>
 #include <test.h>
 #include "../include/training.h"
+#include "adamw_step_wrapper.h"
 #include "training_unit_tests.h"
 
 /**
@@ -1661,6 +1662,64 @@ static int check_refusal_reasons(void) {
   return EXIT_SUCCESS;
 }
 
+/**
+ * Checks what a refusal of `adamw_step()` does to a step.
+ *
+ * The second of three groups is refused: the first group is already
+ * stepped, the refusing group and the third keep their parameters, the
+ * step returns 1 and logs the refusal, and the training is destroyed
+ * rather than stepped again.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
+ */
+static int check_adamw_step_refusal(void) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY};
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double third_parameters[] = {4.0, -3.0};
+  const double second_original[] = {3.0, -1.0, 0.5};
+  const double third_original[] = {4.0, -3.0};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings");
+  }
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 3, 0);
+  status += training_add(training, third_parameters, 2, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts three groups");
+  }
+  const double first_gradient[] = {0.5, -0.25};
+  const double second_gradient[] = {0.25, -1.0, 0.75};
+  const double third_gradient[] = {-0.5, 1.0};
+  status = write_gradient(training, 0, first_gradient, 2);
+  status += write_gradient(training, 1, second_gradient, 3);
+  status += write_gradient(training, 2, third_gradient, 2);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("write_gradient()", 0, "it adds the gradients");
+  }
+  struct log_recorder recorder;
+  log_recorder_start(&recorder);
+  adamw_step_refuse_call(2);
+  log_recorder_clear(&recorder);
+  const int step_result = training_step(training, 1.0);
+  int failures = unit_test_report("training_step()", step_result == 1, "it refuses when adamw_step() refuses");
+  failures += check_logged_refusal(&recorder, "adamw_step() refused");
+  log_recorder_stop(&recorder);
+  failures += unit_test_report("training_step()", first_parameters[0] != 1.0, "the first group is already stepped");
+  failures += unit_test_identical("training_step()", second_parameters, second_original, 3);
+  failures += unit_test_identical("training_step()", third_parameters, third_original, 2);
+  training_destroy(training);
+  if (failures > 0) {
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
 /** {@inheritdoc} */
 int run_training_unit_tests(void) {
   // Show friendly message.
@@ -1679,6 +1738,7 @@ int run_training_unit_tests(void) {
     check_step_without_gradient,
     check_step_with_unadded_gradient,
     check_refusal_reasons,
+    check_adamw_step_refusal,
     check_step_divisor,
     check_known_answer,
     check_prng_three_steps,

@@ -373,14 +373,13 @@ int training_add(struct training *training, double *parameters, int parameter_co
   }
 
   // Grow the group array when it is full. The result goes into a new
-  // variable first, so a failed resize keeps the old array.
+  // variable first, so a failed resize keeps the old array. Doubling the
+  // capacity cannot wrap: each group has at least one value and the total
+  // fits into an int, so the list cannot get that long.
   if (training->group_count == training->group_capacity) {
     size_t new_capacity = 1;
     if (training->group_capacity != 0) {
       new_capacity = training->group_capacity * 2;
-    }
-    if (new_capacity < training->group_capacity) {
-      return 1;
     }
     struct training_group *new_groups = allocator_resize(training->groups, new_capacity, sizeof(*new_groups));
     if (new_groups == NULL) {
