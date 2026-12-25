@@ -153,7 +153,7 @@ int training_add(struct training *training, double *parameters, int parameter_co
  * Complete the list of groups and allocate everything the training needs.
  *
  * After this call, no group can be added, and nothing is allocated again
- * until `training_destroy()`. Each group gets one gradient sum at zero, one
+ * until `training_destroy()`. Each group gets one gradient sum, one
  * gradient buffer for one example at zero, one best-parameters array at
  * zero, and one AdamW state with the settings' learning rate and with the
  * settings' weight decay, or 0 for a group that does not take the weight
@@ -198,8 +198,9 @@ double *training_gradient(struct training *training, int group_index);
  *
  * The gradient is the one the caller wrote into the buffer from
  * `training_gradient()` for this group, in the order the examples come. The
- * sum starts at zero for a batch and is divided and zeroed by
- * `training_step()`.
+ * first example of a batch sets the sum to zero before it is added, so the
+ * array of `training_step_gradient()` ends here. `training_step()` divides
+ * the sum.
  *
  * @param struct training *training
  *   The training, started.
@@ -218,8 +219,9 @@ int training_add_gradients(struct training *training, int group_index);
  * Divide each group's sum and take one AdamW step on each group.
  *
  * The groups step in the order they were added. For each group the sum is
- * divided by `divisor` in place, `adamw_step()` takes one step on the
- * group's parameters with it, and the sum is set to 0 for the next batch.
+ * divided by `divisor` in place, and `adamw_step()` takes one step on the
+ * group's parameters with it. `training_step_gradient()` gives it until the
+ * next batch begins.
  * Every group must have had a gradient added in the current batch.
  *
  * @param struct training *training
@@ -242,6 +244,27 @@ int training_add_gradients(struct training *training, int group_index);
  *   Loshchilov and Hutter, 2019, algorithm 2.
  */
 int training_step(struct training *training, double divisor);
+
+/**
+ * Give the gradient that the last step took for one group.
+ *
+ * It is the sum of the batch, divided by the divisor of `training_step()`,
+ * so a program can compare it with finite differences of its loss. The step
+ * has changed the parameters already: keep a copy of them before it, because
+ * the gradient belongs to the parameters from before the step.
+ *
+ * @param const struct training *training
+ *   The training, started.
+ * @param int group_index
+ *   The group, counted from 0 in the order the groups were added.
+ *
+ * @return const double*
+ *   The group's `parameter_count` values, which stay the library's and as they
+ *   are until the group's next `training_add_gradients()`. NULL when
+ *   `training` is NULL, the training is not started, the index is outside
+ *   the list, or the group has had no step since its last gradient.
+ */
+const double *training_step_gradient(const struct training *training, int group_index);
 
 /**
  * Tell whether another epoch comes.

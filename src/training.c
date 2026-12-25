@@ -42,8 +42,8 @@ struct training_group {
   int use_weight_decay;
 
   /**
-   * The sum of the batch's gradients, one value per parameter; NULL until
-   * `training_start()`.
+   * The sum of the batch's gradients, one value per parameter, which the step
+   * divides; NULL until `training_start()`.
    *
    * @var double *gradient_sum.
    */
@@ -86,6 +86,14 @@ struct training_group {
    * @var int gradient_ready.
    */
   int gradient_ready;
+
+  /**
+   * 1 when the sum holds the gradient of the last step: from the step to the
+   * first gradient of the next batch.
+   *
+   * @var int has_step_gradient.
+   */
+  int has_step_gradient;
 };
 
 /**
@@ -299,9 +307,9 @@ static int training_any_gradient_waiting(const struct training *training) {
  *   `training_start()` logs the refusal.
  */
 static int training_start_group(struct training *training, struct training_group *group) {
-  // Allocate the sum, the gradient buffer and the best-parameters copy, at
-  // zero: the copy is written on the first better epoch, and read only
-  // after one has been counted.
+  // Allocate the sum, the gradient buffer and the best-parameters copy. The
+  // first gradient of a batch sets the sum to zero. The copy is written on the
+  // first better epoch, and read only after one has been counted.
   size_t value_count = (size_t)group->parameter_count;
   group->gradient_sum = allocator_allocate(value_count, sizeof(double));
   group->gradient = allocator_allocate(value_count, sizeof(double));
@@ -310,7 +318,6 @@ static int training_start_group(struct training *training, struct training_group
     training_free_group_workspace(group);
     return 1;
   }
-  training_zero_array(group->gradient_sum, group->parameter_count);
   training_zero_array(group->gradient, group->parameter_count);
   training_zero_array(group->best_parameters, group->parameter_count);
 
@@ -471,6 +478,7 @@ int training_add(struct training *training, double *parameters, int parameter_co
   group->state = NULL;
   group->has_gradient = 0;
   group->gradient_ready = 0;
+  group->has_step_gradient = 0;
   training->group_count = training->group_count + 1;
   return 0;
 }
@@ -542,6 +550,12 @@ int training_add_gradients(struct training *training, int group_index) {
     return training_refuse("gradient not made fresh");
   }
 
+  // The first gradient of a batch finds the last step's in the sum.
+  if (group->has_gradient == 0) {
+    training_zero_array(group->gradient_sum, group->parameter_count);
+    group->has_step_gradient = 0;
+  }
+
   // Add the gradient into the sum, in index order, and consume the buffer.
   for (int i = 0; i < group->parameter_count; i++) {
     group->gradient_sum[i] = group->gradient_sum[i] + group->gradient[i];
@@ -571,9 +585,9 @@ int training_step(struct training *training, double divisor) {
     return training_refuse("a gradient was made fresh and not added");
   }
 
-  // Step the groups in the order added: divide the sum, take the AdamW
-  // step, then zero the sum for the next batch. Every gradient_ready flag
-  // is already 0: a fresh gradient would have been refused above.
+  // Step the groups in the order added: divide the sum, and take the AdamW
+  // step. Every gradient_ready flag is already 0: a fresh gradient would have
+  // been refused above.
   for (size_t i = 0; i < training->group_count; i++) {
     struct training_group *group = &training->groups[i];
     for (int j = 0; j < group->parameter_count; j++) {
@@ -583,10 +597,33 @@ int training_step(struct training *training, double divisor) {
     if (status != 0) {
       return training_refuse("adamw_step() refused");
     }
-    training_zero_array(group->gradient_sum, group->parameter_count);
     group->has_gradient = 0;
+    group->has_step_gradient = 1;
   }
   return 0;
+}
+
+/** {@inheritdoc} */
+const double *training_step_gradient(const struct training *training, int group_index) {
+  // Validate the training, the start, the index, and a step of the group.
+  if (training == NULL) {
+    training_log_refusal("no training");
+    return NULL;
+  }
+  if (training->is_started == 0) {
+    training_log_refusal("training not started");
+    return NULL;
+  }
+  if (training_group_index_is_valid(training, group_index) == 0) {
+    training_log_refusal("group index out of range");
+    return NULL;
+  }
+  const struct training_group *group = &training->groups[group_index];
+  if (group->has_step_gradient == 0) {
+    training_log_refusal("no step since the last gradient");
+    return NULL;
+  }
+  return group->gradient_sum;
 }
 
 /**

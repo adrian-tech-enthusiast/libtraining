@@ -38,6 +38,9 @@ same parameters bit for bit.
   loss is the best so far, `training_goes_on()` stops after `patience`
   epochs without a better loss or after `max_epochs` epochs, and
   `training_finish()` then gives the model the best parameters back.
+- **A gradient that can be checked:** `training_step_gradient()` gives the
+  gradient that the last step took, the divided sum of its batch, so a
+  program can compare it with finite differences of its loss.
 - **Flat arrays:** the parameters stay the caller's, and the library only
   writes into them in `training_step()` and in `training_finish()`.
 
@@ -245,7 +248,8 @@ Each function is described in [`include/training.h`](include/training.h).
 | `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
 | `double *training_gradient(struct training *training, int group_index)` | Gives the group's gradient buffer for one example, counted from 0 in the order the groups were added. |
 | `int training_add_gradients(struct training *training, int group_index)` | Adds the buffer's gradient to the group's sum. |
-| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, takes one AdamW step on each group, and sets the sums to 0. |
+| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. The next batch starts at 0. |
+| `const double *training_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
 | `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 while the training is started, not finished, fewer than `max_epochs` epochs have been counted and fewer than `patience` epochs since the best loss have been counted, otherwise 0. |
 | `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. |
 | `int training_finish(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit; 0 on success, 1 when no epoch was the best or the call is refused. |
