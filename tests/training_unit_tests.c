@@ -50,6 +50,11 @@
 #define TRAINING_TEST_SEED 20261224ULL
 
 /**
+ * The settings of a check that needs no other value.
+ */
+static const struct training_settings training_test_settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+
+/**
  * One group of the independent reference: its own moments, sum and expected
  * parameters, worked out from the AdamW formulas without calling the
  * libraries under test.
@@ -398,8 +403,7 @@ static int check_create_validation(void) {
   limited = training_create(&negative_max_epochs);
   failures += unit_test_report("training_create() refuses", limited == NULL, "it refuses a negative max_epochs");
   training_destroy(limited);
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   failures += unit_test_report("training_create()", training != NULL, "it accepts finite, positive values");
   training_destroy(training);
   training_destroy(NULL);
@@ -416,8 +420,7 @@ static int check_create_validation(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_add_validation(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -464,8 +467,7 @@ static int check_add_validation(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_add_total_overflow(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -491,10 +493,9 @@ static int check_add_total_overflow(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_count_parameters(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   int parameter_count = training_count_parameters(NULL);
   int failures = unit_test_value("training_count_parameters()", (double)parameter_count, 0.0, 0.0);
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -529,10 +530,9 @@ static int check_count_parameters(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_start_validation(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   int training_start_result = training_start(NULL);
   int failures = unit_test_report("training_start()", training_start_result == 1, "it refuses no training");
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -559,8 +559,7 @@ static int check_start_validation(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_before_start(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -595,8 +594,7 @@ static int check_before_start(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_gradient_index(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -635,8 +633,7 @@ static int check_gradient_index(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_gradient_single_use(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -685,8 +682,7 @@ static int check_gradient_single_use(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_step_without_gradient(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -735,7 +731,6 @@ static int check_step_without_gradient(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_step_with_unadded_gradient(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double parameters[] = {1.0, -2.0};
   const double original[] = {1.0, -2.0};
   double expected[] = {1.0, -2.0};
@@ -743,7 +738,7 @@ static int check_step_with_unadded_gradient(void) {
   double second_moment[] = {0.0, 0.0};
   double sum[] = {0.0, 0.0};
   struct reference_group group = {.parameters = expected, .first_moment = first_moment, .second_moment = second_moment, .sum = sum, .parameter_count = 2, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .step_count = 0};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -808,8 +803,7 @@ struct refused_divisor_row {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_step_divisor(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -950,8 +944,7 @@ struct known_answer_fixture {
  *   0 when the training is started, 1 otherwise.
  */
 static int make_known_answer_fixture(struct known_answer_fixture *fixture, double *first_parameters, double *second_parameters, struct reference_group *groups) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return 1;
   }
@@ -1189,8 +1182,7 @@ static int make_prng_fixture(struct prng_fixture *fixture, double *first_paramet
   if (status != 0) {
     return 1;
   }
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return 1;
   }
@@ -1322,13 +1314,12 @@ static int take_scripted_step(struct training *training, const double *first_gra
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_determinism(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0, -1.0, 0.5};
   double first_parameters_again[] = {1.0, -2.0};
   double second_parameters_again[] = {3.0, -1.0, 0.5};
-  struct training *first_training = training_create(&settings);
-  struct training *second_training = training_create(&settings);
+  struct training *first_training = training_create(&training_test_settings);
+  struct training *second_training = training_create(&training_test_settings);
   if (first_training == NULL || second_training == NULL) {
     training_destroy(first_training);
     training_destroy(second_training);
@@ -1410,8 +1401,7 @@ static int check_create_refusal_reasons(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_add_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -1447,7 +1437,7 @@ static int check_add_refusal_reasons(struct log_recorder *recorder) {
   failures += check_logged_refusal(recorder, "parameters added before");
   training_destroy(training);
 
-  struct training *huge = training_create(&settings);
+  struct training *huge = training_create(&training_test_settings);
   if (huge == NULL) {
     return failures + unit_test_report("training_create()", 0, "it accepts the settings for the total check");
   }
@@ -1473,14 +1463,13 @@ static int check_add_refusal_reasons(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_start_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   int failures = 0;
   log_recorder_clear(recorder);
   int status = training_start(NULL);
   failures += unit_test_report("training_start()", status == 1, "it refuses no training");
   failures += check_logged_refusal(recorder, "no training");
 
-  struct training *empty = training_create(&settings);
+  struct training *empty = training_create(&training_test_settings);
   if (empty == NULL) {
     return failures + unit_test_report("training_create()", 0, "it accepts the settings for the empty start");
   }
@@ -1490,7 +1479,7 @@ static int check_start_refusal_reasons(struct log_recorder *recorder) {
   failures += check_logged_refusal(recorder, "no groups");
   training_destroy(empty);
 
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return failures + unit_test_report("training_create()", 0, "it accepts the settings");
   }
@@ -1524,8 +1513,7 @@ static int check_start_refusal_reasons(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_unstarted_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings for the unstarted checks");
   }
@@ -1623,11 +1611,10 @@ static int check_step_refusal_reasons(struct log_recorder *recorder, struct trai
  *   The number of failed checks.
  */
 static int check_last_group_waiting(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0, -1.0, 0.5};
   double third_parameters[] = {4.0, -3.0};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings for the last-group checks");
   }
@@ -1671,8 +1658,7 @@ static int check_last_group_waiting(struct log_recorder *recorder) {
  *   The number of failed checks.
  */
 static int check_started_refusal_reasons(struct log_recorder *recorder) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings for the started checks");
   }
@@ -1989,8 +1975,7 @@ static int check_epoch_refusal_reasons(struct log_recorder *recorder) {
   failures += check_logged_refusal(recorder, "no training");
   int goes_on = training_goes_on(NULL);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on for no training");
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
-  struct training *unstarted = training_create(&settings);
+  struct training *unstarted = training_create(&training_test_settings);
   if (unstarted == NULL) {
     return failures + unit_test_report("training_create()", 0, "it accepts the settings for the unstarted epoch checks");
   }
@@ -2054,13 +2039,12 @@ static int check_refusal_reasons(void) {
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
  */
 static int check_adamw_step_refusal(void) {
-  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0, -1.0, 0.5};
   double third_parameters[] = {4.0, -3.0};
   const double second_original[] = {3.0, -1.0, 0.5};
   const double third_original[] = {4.0, -3.0};
-  struct training *training = training_create(&settings);
+  struct training *training = training_create(&training_test_settings);
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
