@@ -38,7 +38,6 @@
  * apply to every group that takes the weight decay.
  *
  * `training_create()` copies this value, so the caller keeps its own copy.
- * The two limits of a later version of the library will stand here too.
  */
 struct training_settings {
 
