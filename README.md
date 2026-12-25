@@ -12,7 +12,7 @@ stops when no epoch has improved for a while, as in algorithm 7.1 of
 [Goodfellow, Bengio and Courville (2016)](https://www.deeplearningbook.org/contents/regularization.html),
 section 7.8.
 A group is a flat array of parameters that stands on its own, such as the
-weights of a layer and its bias. The caller owns the model, the data, the
+weights of a layer or its bias. The caller owns the model, the data, the
 loss and its gradients, the order of the examples and the size of a batch;
 the library knows numbers only. Nothing is allocated between
 `training_start()` and `training_destroy()`, and the same input gives the
@@ -76,7 +76,7 @@ What is different:
 
 ## Requirements
 
-You need a C compiler, such as `gcc` or `clang`. This library comes first:
+You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|

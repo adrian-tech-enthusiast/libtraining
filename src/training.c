@@ -405,7 +405,7 @@ void training_destroy(struct training *training) {
  * @return int
  *   0 when the arguments are valid, 1 when one is refused.
  */
-static int training_add_arguments_are_valid(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
+static int training_check_add_arguments(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   if (training == NULL) {
     return training_refuse("no training");
   }
@@ -427,7 +427,7 @@ static int training_add_arguments_are_valid(struct training *training, double *p
 /** {@inheritdoc} */
 int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   // Validate the arguments: pointers, count, decay flag, and the start.
-  if (training_add_arguments_are_valid(training, parameters, parameter_count, use_weight_decay) != 0) {
+  if (training_check_add_arguments(training, parameters, parameter_count, use_weight_decay) != 0) {
     return 1;
   }
 

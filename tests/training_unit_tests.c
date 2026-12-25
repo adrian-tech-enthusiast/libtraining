@@ -1613,6 +1613,55 @@ static int check_step_refusal_reasons(struct log_recorder *recorder, struct trai
 }
 
 /**
+ * Checks that a gradient made fresh for the last of three groups, after
+ * its own gradient was already added, stops the step.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_last_group_waiting(struct log_recorder *recorder) {
+  const struct training_settings settings = {.learning_rate = TRAINING_TEST_LEARNING_RATE, .weight_decay = TRAINING_TEST_WEIGHT_DECAY, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  double third_parameters[] = {4.0, -3.0};
+  struct training *training = training_create(&settings);
+  if (training == NULL) {
+    return unit_test_report("training_create()", 0, "it accepts the settings for the last-group checks");
+  }
+  int failures = 0;
+  int status = training_add(training, first_parameters, 2, 1);
+  status += training_add(training, second_parameters, 3, 0);
+  status += training_add(training, third_parameters, 2, 1);
+  status += training_start(training);
+  if (status != 0) {
+    training_destroy(training);
+    return unit_test_report("training_start()", 0, "it accepts three groups");
+  }
+  const double first_gradient[] = {0.5, -0.25};
+  const double second_gradient[] = {0.25, -1.0, 0.75};
+  const double third_gradient[] = {-0.5, 1.0};
+  status = write_gradient(training, 0, first_gradient, 2);
+  status += write_gradient(training, 1, second_gradient, 3);
+  status += write_gradient(training, 2, third_gradient, 2);
+  failures += unit_test_report("write_gradient()", status == 0, "it adds every group's gradient");
+  double *buffer = training_gradient(training, 2);
+  failures += unit_test_report("training_gradient()", buffer != NULL, "it makes the last group's gradient fresh again");
+  log_recorder_clear(recorder);
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step with the last group's gradient waiting");
+  failures += check_logged_refusal(recorder, "a gradient was made fresh and not added");
+  status = training_add_gradients(training, 2);
+  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the last group's waiting gradient");
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 0, "it steps once the last group's gradient is added");
+  training_destroy(training);
+  return failures;
+}
+
+/**
  * Checks the logged reasons of the batch calls after the start.
  *
  * @param struct log_recorder *recorder
@@ -1984,6 +2033,7 @@ static int check_refusal_reasons(void) {
   failures += check_start_refusal_reasons(&recorder);
   failures += check_unstarted_refusal_reasons(&recorder);
   failures += check_started_refusal_reasons(&recorder);
+  failures += check_last_group_waiting(&recorder);
   failures += check_epoch_refusal_reasons(&recorder);
   log_recorder_stop(&recorder);
   if (failures > 0) {
