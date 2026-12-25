@@ -388,7 +388,7 @@ static int check_start_retry(struct allocator_counter *counter) {
 /** {@inheritdoc} */
 int run_allocation_unit_tests(struct allocator_counter *counter) {
   const struct allocating_job jobs[] = {
-    {"training_create(), two adds, training_start() and one step", make_started_training, 13},
+    {"training_create(), two adds, training_start() and one step", make_started_training, 15},
     {"training_create() and three adds", add_three_groups, 4}
   };
   int failure_count = 0;

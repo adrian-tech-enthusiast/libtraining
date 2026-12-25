@@ -7,6 +7,10 @@
 A C library that trains a model group by group with
 [Loshchilov and Hutter (2019)](https://arxiv.org/abs/1711.05101): it sums the
 gradients of a batch, divides them, and takes one AdamW step on each group.
+It also keeps the parameters of the best epoch on held-out examples and
+stops when no epoch has improved for a while, as in algorithm 7.1 of
+[Goodfellow, Bengio and Courville (2016)](https://www.deeplearningbook.org/contents/regularization.html),
+section 7.8.
 A group is a flat array of parameters that stands on its own, such as the
 weights of a layer and its bias. The caller owns the model, the data, the
 loss and its gradients, the order of the examples and the size of a batch;
@@ -29,8 +33,13 @@ same parameters bit for bit. In development, with no release yet.
 - **Repeatable:** groups step in the order they were added and examples are
   summed in the order they come, so two runs over the same input give the
   same bits.
+- **Early stopping:** `training_add_epoch()` counts each epoch with its
+  loss on held-out examples and keeps a copy of the parameters when the
+  loss is the best so far, `training_goes_on()` stops after `patience`
+  epochs without a better loss or after `max_epochs` epochs, and
+  `training_finish()` then gives the model the best parameters back.
 - **Flat arrays:** the parameters stay the caller's, and the library only
-  writes into them in `training_step()`.
+  writes into them in `training_step()` and in `training_finish()`.
 
 ## Standards and papers
 
@@ -38,6 +47,7 @@ same parameters bit for bit. In development, with no release yet.
 |---|---|---|
 | Ilya Loshchilov and Frank Hutter, [Decoupled Weight Decay Regularization](https://arxiv.org/abs/1711.05101) (ICLR, 2019), algorithm 2 | the step, with the weight decay apart from the gradient, and the three constants | `training_step()` |
 | Diederik P. Kingma and Jimmy Ba, [Adam: A Method for Stochastic Optimization](https://arxiv.org/abs/1412.6980) (ICLR, 2015), algorithm 1 | the two averages, and their bias correction | `training_step()` |
+| Ian Goodfellow, Yoshua Bengio and Aaron Courville, [Deep Learning](https://www.deeplearningbook.org/contents/regularization.html) (MIT Press, 2016), section 7.8, algorithm 7.1 | the strict improvement test, the patience count, the best-parameters copy and its restore at the end | `training_add_epoch()`, `training_goes_on()`, `training_finish()` |
 
 What is different:
 
@@ -51,6 +61,18 @@ What is different:
   into the buffer `training_gradient()` gives, and `training_add_gradients()`
   adds it, so a sum that is not cleared or a gradient used twice is refused
   by the state of the group, not by the caller's memory.
+- **A maximum number of epochs:** the book stops only on patience; the
+  settings add `max_epochs`, which ends the training first when it is
+  reached sooner.
+- **No best parameters before the first epoch:** the book starts from the
+  initial parameters; here only an epoch counts, and a finish with no best
+  epoch is refused and leaves the parameters as they are.
+- **The restore is a separate call:** the book returns the best parameters
+  when its loop ends; here the loop ends on `training_goes_on()`, and
+  `training_finish()` then copies them back.
+- **Epochs, not steps:** the book evaluates every `n` steps; here the
+  caller calls `training_add_epoch()` once per epoch, after the epoch's
+  batches, so one epoch is the unit.
 
 ## Requirements
 
@@ -79,7 +101,10 @@ It trains a straight line, `y = 2x + 1`, on four examples. The weights and
 the bias are two groups: the weights take the weight decay and the bias does
 not. Each batch is all four examples, and the loss is half the squared
 error, so the gradient of one example is the error times `x` for the weight
-and the error for the bias:
+and the error for the bias. Each epoch is one batch, the loss on the
+held-out examples is counted with `training_add_epoch()`, and the loop
+ends on `training_goes_on()`, after which `training_finish()` restores
+the best epoch's parameters:
 
 ```c
 #include <stdio.h>
@@ -87,7 +112,7 @@ and the error for the bias:
 #include <training.h>
 
 int main(void) {
-  const struct training_settings settings = {.learning_rate = 0.05, .weight_decay = 0.01};
+  const struct training_settings settings = {.learning_rate = 0.05, .weight_decay = 0.01, .patience = 10, .max_epochs = 200};
   double weight = 0.0;
   double bias = 0.0;
   struct training *training = training_create(&settings);
@@ -107,7 +132,11 @@ int main(void) {
   // The four examples: x and the true y = 2x + 1.
   const double xs[] = {0.0, 1.0, 2.0, 3.0};
   const double ys[] = {1.0, 3.0, 5.0, 7.0};
-  for (int batch = 0; batch < 2000; batch++) {
+  // The held-out examples: the model never learns from them.
+  const double held_out_xs[] = {0.5, 1.5, 2.5, 3.5};
+  const double held_out_ys[] = {2.0, 4.0, 6.0, 8.0};
+  while (training_goes_on(training) != 0) {
+    // One epoch: one batch over all four examples.
     for (int example = 0; example < 4; example++) {
       double prediction = weight * xs[example] + bias;
       double error = prediction - ys[example];
@@ -139,6 +168,26 @@ int main(void) {
       training_destroy(training);
       return EXIT_FAILURE;
     }
+    // The loss on the held-out examples: half the squared error, averaged.
+    double held_out_loss = 0.0;
+    for (int held_out = 0; held_out < 4; held_out++) {
+      double held_out_prediction = weight * held_out_xs[held_out] + bias;
+      double held_out_error = held_out_prediction - held_out_ys[held_out];
+      held_out_loss = held_out_loss + 0.5 * held_out_error * held_out_error;
+    }
+    held_out_loss = held_out_loss / 4.0;
+    status = training_add_epoch(training, held_out_loss);
+    if (status != 0) {
+      fprintf(stderr, "Failed to count the epoch.\n");
+      training_destroy(training);
+      return EXIT_FAILURE;
+    }
+  }
+  status = training_finish(training);
+  if (status != 0) {
+    fprintf(stderr, "Failed to finish the training.\n");
+    training_destroy(training);
+    return EXIT_FAILURE;
   }
   printf("weight: %.6f, bias: %.6f\n", weight, bias);
   training_destroy(training);
@@ -149,7 +198,7 @@ int main(void) {
 It prints:
 
 ```text
-weight: 1.993931, bias: 1.009122
+weight: 1.756102, bias: 1.517543
 ```
 
 ### Compiling
@@ -173,10 +222,14 @@ Each function is described in [`include/training.h`](include/training.h).
 | `double *training_gradient(struct training *training, int group_index)` | Gives the group's gradient buffer for one example, counted from 0 in the order the groups were added. |
 | `int training_add_gradients(struct training *training, int group_index)` | Adds the buffer's gradient to the group's sum. |
 | `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, takes one AdamW step on each group, and sets the sums to 0. |
+| `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 while the training is started, not finished, fewer than `max_epochs` epochs have been counted and fewer than `patience` epochs since the best loss have been counted, otherwise 0. |
+| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. |
+| `int training_finish(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit; 0 on success, 1 when no epoch was the best or the call is refused. |
 | `int training_count_parameters(const struct training *training)` | How many parameters all groups have; 0 for NULL or no groups. |
 
 `struct training_settings` holds `double learning_rate` and `double
-weight_decay`, validated at create as in `adamw_state_create()`. The
+weight_decay`, validated at create as in `adamw_state_create()`, and
+`int patience` and `int max_epochs`, each at least 1. The
 structure `struct training` is opaque: the library keeps the groups, the
 sums, the gradient buffers and the AdamW states, and frees them all in
 `training_destroy()`.

@@ -154,9 +154,10 @@ int training_add(struct training *training, double *parameters, int parameter_co
  *
  * After this call, no group can be added, and nothing is allocated again
  * until `training_destroy()`. Each group gets one gradient sum at zero, one
- * gradient buffer for one example at zero, and one AdamW state with the
- * settings' learning rate and with the settings' weight decay, or 0 for a
- * group that does not take the weight decay.
+ * gradient buffer for one example at zero, one best-parameters array at
+ * zero, and one AdamW state with the settings' learning rate and with the
+ * settings' weight decay, or 0 for a group that does not take the weight
+ * decay.
  *
  * @param struct training *training
  *   The training, not started yet, with at least one group.
