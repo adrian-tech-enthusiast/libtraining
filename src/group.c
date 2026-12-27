@@ -1,14 +1,21 @@
 /**
- * @file training_group.c
+ * @file group.c
  * @brief One group of parameters: its memory, the sum of its gradients, its step,
  *   and the copy of its best parameters.
  */
 
+#include <float.h>
 #include <stddef.h>
 #include <string.h>
 #include <adamw.h>
 #include <allocator.h>
-#include "training_group.h"
+#include "group.h"
+
+/**
+ * What this file assumes about the machine. A compiler that has it otherwise stops here
+ * with the message.
+ */
+_Static_assert(DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "libtraining needs the usual double of 64 bits (IEEE 754): its results depend on how that rounds");
 
 /**
  * Set every value of an array to zero again.
@@ -71,28 +78,6 @@ static void training_copy_array(double *destination, const double *values, int c
   memcpy(destination, values, byte_count);
 }
 
-/**
- * Tell whether a pointer is the address of one of an array's values.
- *
- * @param const double *values
- *   The array.
- * @param int count
- *   How many values it holds.
- * @param const double *address
- *   The pointer.
- *
- * @return int
- *   1 when it is, otherwise 0.
- */
-static int training_array_holds_address(const double *values, int count, const double *address) {
-  for (int i = 0; i < count; i++) {
-    if (&values[i] == address) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /** {@inheritdoc} */
 void training_internal_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
   group->parameters = parameters;
@@ -109,12 +94,9 @@ void training_internal_group_initialize(struct training_group *group, double *pa
 
 /** {@inheritdoc} */
 int training_internal_group_overlaps(const struct training_group *group, const double *parameters, int parameter_count) {
-  // Two arrays overlap when the start of one is a value of the other. C defines
-  // == for any two pointers, but < only inside one array.
-  if (training_array_holds_address(group->parameters, group->parameter_count, parameters)) {
-    return 1;
-  }
-  return training_array_holds_address(parameters, parameter_count, group->parameters);
+  size_t group_size = (size_t)group->parameter_count * sizeof(double);
+  size_t size = (size_t)parameter_count * sizeof(double);
+  return allocator_blocks_overlap(group->parameters, group_size, parameters, size);
 }
 
 /**

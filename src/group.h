@@ -1,14 +1,14 @@
 /**
- * @file training_group.h
+ * @file group.h
  * @brief One group of parameters: its workspace, its gradient, its step and the
  *   copy of its best parameters.
  *
- * Only the library's own files use it. `training.c` checks every argument, and
- * the functions here rely on that.
+ * Only the library's own files use it. The public functions check every argument, and the
+ * functions here rely on that.
  */
 
-#ifndef TRAINING_GROUP_H
-#define TRAINING_GROUP_H
+#ifndef GROUP_H
+#define GROUP_H
 
 #include <stddef.h>
 #include <adamw.h>
@@ -198,4 +198,4 @@ void training_internal_group_save_parameters(struct training_group *group);
  */
 void training_internal_group_restore_parameters(struct training_group *group);
 
-#endif // TRAINING_GROUP_H
+#endif // GROUP_H

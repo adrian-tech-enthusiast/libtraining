@@ -140,8 +140,7 @@ void training_destroy(struct training *training);
  * in the order they were added.
  *
  * Two groups must not share values, because a shared value would be stepped
- * twice. To find that out, this call goes once through the new group and through
- * each group that was added before.
+ * twice.
  *
  * @param struct training *training
  *   The training, not started yet.

@@ -266,7 +266,26 @@ opaque:
 the library keeps the groups, the sums, the gradient buffers and the AdamW
 states, and frees them all in `training_destroy()`.
 
-### From version 1 to version 2
+## How it is built
+
+Each file of `src/` is one part, and each one calls only those above it:
+
+| File | What it does |
+|---|---|
+| `refusal.c` | logs why a call is refused |
+| `arguments.c` | looks at what a caller gives: the settings, a group, the divisor of a step |
+| `group.c` | has one group: its memory, the sum of its gradients, its step and its best parameters |
+| `state.c` | knows which calls a training allows now |
+| `setup.c` | makes a training: creates it, adds its groups, starts it and frees it |
+| `batch.c` | takes the gradients of a batch, and its step |
+| `epoch.c` | counts the epochs, says when to stop, and brings the best parameters back |
+
+So `training_step()` in `batch.c` asks `state.c` if the training still takes a step, and
+`arguments.c` if the divisor is a right one. It looks itself if each group has the same number of
+gradients, and if none is waiting. Then `group.c` divides the sum of each group and lets libadamw
+take the step. When one of the answers is no, `refusal.c` logs why, and the call returns 1.
+
+## From version 1 to version 2
 
 A training whose calls were all right gives the same bits as before. Five
 functions have a new name, and the compiler finds each place:
