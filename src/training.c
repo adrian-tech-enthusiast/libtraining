@@ -116,7 +116,7 @@ struct training {
  *   One short text for the reason.
  */
 static void training_log_refusal(const char *reason) {
-  logger_log(LOGGER_ERROR, "training", reason, 0);
+  logger_log(LOGGER_ERROR, "training", reason);
 }
 
 /**
@@ -413,49 +413,6 @@ static int training_add_group_is_allowed(const struct training *training, const 
 }
 
 /**
- * Give the capacity that follows when the list of groups is full.
- *
- * Doubling cannot wrap: each group has at least one value and the total fits
- * into an int, so the list cannot get that long.
- *
- * @param size_t capacity
- *   The capacity now, 0 for a list without memory.
- *
- * @return size_t
- *   The next capacity.
- */
-static size_t training_next_capacity(size_t capacity) {
-  if (capacity == 0) {
-    return 1;
-  }
-  return capacity * 2;
-}
-
-/**
- * Make sure that the list has room for one more group.
- *
- * @param struct training *training
- *   The training.
- *
- * @return int
- *   0 on success, 1 when the memory is missing, which is logged. The list stays
- *   as it was then.
- */
-static int training_make_room_for_group(struct training *training) {
-  if (training->group_count < training->group_capacity) {
-    return 0;
-  }
-  size_t new_capacity = training_next_capacity(training->group_capacity);
-  struct training_group *new_groups = allocator_resize(training->groups, new_capacity, sizeof(*new_groups));
-  if (new_groups == NULL) {
-    return training_refuse("no memory");
-  }
-  training->groups = new_groups;
-  training->group_capacity = new_capacity;
-  return 0;
-}
-
-/**
  * Append a group to the list, which has room for it.
  *
  * @param struct training *training
@@ -478,9 +435,11 @@ int training_add_group(struct training *training, double *parameters, int parame
   if (!training_add_group_is_allowed(training, parameters, parameter_count, use_weight_decay)) {
     return 1;
   }
-  if (training_make_room_for_group(training) != 0) {
-    return 1;
+  struct training_group *groups = allocator_make_room(training->groups, training->group_count, &training->group_capacity, sizeof(*groups));
+  if (groups == NULL) {
+    return training_refuse("no memory");
   }
+  training->groups = groups;
   training_append_group(training, parameters, parameter_count, use_weight_decay);
   return 0;
 }
@@ -545,7 +504,7 @@ int training_start(struct training *training) {
  *   The training; NULL is refused.
  *
  * @return int
- *   1 when it is, otherwise 0.
+ *   1 when it may, otherwise 0.
  */
 static int training_use_is_allowed(const struct training *training) {
   if (training == NULL) {
@@ -565,7 +524,7 @@ static int training_use_is_allowed(const struct training *training) {
  *   The training; NULL is refused.
  *
  * @return int
- *   1 when it is, otherwise 0.
+ *   1 when it may, otherwise 0.
  */
 static int training_change_is_allowed(const struct training *training) {
   if (!training_use_is_allowed(training)) {
@@ -650,8 +609,7 @@ double *training_begin_gradient(struct training *training, int group_index) {
     training_log_refusal("a gradient was begun and not added");
     return NULL;
   }
-  group->has_waiting_gradient = 1;
-  return group->gradient;
+  return training_group_begin_gradient(group);
 }
 
 /** {@inheritdoc} */

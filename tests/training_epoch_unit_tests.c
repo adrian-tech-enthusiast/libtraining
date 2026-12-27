@@ -283,11 +283,34 @@ static int check_no_best_epoch(void) {
   return failures;
 }
 
+/**
+ * Check that an epoch needs no step, so the first parameters can be the best ones.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_epoch_without_a_step(void) {
+  struct training_fixture fixture;
+  if (fixture_start(&fixture, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  int status = training_add_epoch(fixture.training, 1.0);
+  int failures = unit_test_report("training_add_epoch()", status == 0, "it counts an epoch before the first step");
+  status = fixture_step(&fixture, &fixture_gradients);
+  status += training_add_epoch(fixture.training, 2.0);
+  status += training_finish_with_best(fixture.training);
+  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes after a worse epoch");
+  failures += fixture_check_parameters("the first parameters come back", &fixture, &fixture_first_parameters);
+  fixture_destroy(&fixture);
+  return failures;
+}
+
 /** {@inheritdoc} */
 int run_training_epoch_unit_tests(void) {
   int failures = check_limits();
   failures += check_best_parameters();
   failures += check_no_best_epoch();
+  failures += check_epoch_without_a_step();
   failures += check_silence("nothing else was logged");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

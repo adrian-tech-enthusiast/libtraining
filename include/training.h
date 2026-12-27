@@ -168,10 +168,9 @@ int training_add_group(struct training *training, double *parameters, int parame
  *
  * After this call, no group can be added, and nothing is allocated again
  * until `training_destroy()`. Each group gets one gradient sum, one
- * gradient buffer for one example at zero, one best-parameters array at
- * zero, and one AdamW state with the settings' learning rate and with the
- * settings' weight decay, or 0 for a group that does not take the weight
- * decay.
+ * gradient buffer for one example, one best-parameters array, and one AdamW
+ * state with the settings' learning rate and with the settings' weight decay,
+ * or 0 for a group that does not take the weight decay.
  *
  * @param struct training *training
  *   The training, not started yet, with at least one group.
@@ -187,14 +186,15 @@ int training_start(struct training *training);
 /**
  * Begin the gradient of one example for one group, and give the buffer for it.
  *
- * The caller writes every value of the buffer, then calls
- * `training_add_gradient()` for the group, once. Until then, another begin for
+ * Every value of the buffer is 0, so the caller writes only the others, and then
+ * calls `training_add_gradient()` for the group, once. Until then, another begin for
  * this group is refused, and so is `training_step()`: the first gradient would be
  * lost. A caller who has no gradient after all still has the buffer. They fill it
- * with zeros, and add it.
+ * with zeros again, and add it.
  *
  * A group that an example doesn't touch gets a gradient of zeros too, because
- * `training_step()` wants the same number of gradients for each group.
+ * `training_step()` wants the same number of gradients for each group: the caller
+ * begins it, and adds it as it is.
  *
  * @param struct training *training
  *   The training, started and not finished.
@@ -326,8 +326,11 @@ int training_goes_on(const struct training *training);
  *
  * An epoch in the middle of a batch is refused, because a gradient that waits to be
  * added or stepped would count for the next epoch. It is counted as one whose loss
- * is not better, and nothing else changes. So the caller can complete the batch,
- * and add the epoch again.
+ * is not better, and nothing else changes. While an epoch is left, the caller can
+ * complete the batch, and add the epoch again.
+ *
+ * An epoch needs no step. One without any counts like every other, with the
+ * parameters as they are: so the first parameters can be the best ones too.
  *
  * @param struct training *training
  *   The training, started and not finished.
@@ -339,7 +342,8 @@ int training_goes_on(const struct training *training);
  *   started, is already finished or was ended by a failed step, or no epoch is
  *   left, because `max_epochs` epochs or `patience` epochs since the best loss
  *   have been counted. Nothing changes on these refusals. It is also 1 for an
- *   epoch in the middle of a batch, which is counted.
+ *   epoch in the middle of a batch, which is counted. After either of them,
+ *   `training_goes_on()` tells whether another epoch comes.
  *
  * @see https://www.deeplearningbook.org/contents/regularization.html
  *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
@@ -354,6 +358,9 @@ int training_add_epoch(struct training *training, double loss);
  * `training_goes_on()` then returns 0, and gradients, steps and epochs are
  * refused, so the best parameters stay. `training_last_step_gradient()` still
  * gives the gradient of the last step.
+ *
+ * It works in the middle of a batch too: the best parameters come from an epoch that
+ * is complete, and the gradients of the batch are lost.
  *
  * A refusal changes nothing. When no epoch was the best, the parameters stay as
  * they are and the training isn't finished, so a later epoch can still become

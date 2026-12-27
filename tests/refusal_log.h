@@ -1,7 +1,7 @@
 /**
  * @file refusal_log.h
- * @brief Keeps what the library logs, so that a test can check the reason of a
- *   refusal and not only that there was one.
+ * @brief Checks the reason that the library logs for a refusal, and not only that there
+ *   was one.
  */
 
 #ifndef REFUSAL_LOG_H

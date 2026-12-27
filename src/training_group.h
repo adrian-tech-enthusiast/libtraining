@@ -148,6 +148,18 @@ int training_group_allocate_workspace(struct training_group *group, const struct
 void training_group_free_workspace(struct training_group *group);
 
 /**
+ * Begin the gradient of one example: clear the buffer, which still holds the example
+ * before, and give it.
+ *
+ * @param struct training_group *group
+ *   The group, with its workspace and without a gradient that waits.
+ *
+ * @return double*
+ *   The buffer, `parameter_count` values, which stays the group's.
+ */
+double *training_group_begin_gradient(struct training_group *group);
+
+/**
  * Add the gradient in one group's buffer to the group's sum. None waits then.
  *
  * @param struct training_group *group
