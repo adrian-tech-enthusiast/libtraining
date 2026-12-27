@@ -66,8 +66,8 @@ static enum job_result make_started_training(void) {
   }
   double first_parameters[] = {1.0, -2.0, 0.5};
   double second_parameters[] = {3.0, -1.0};
-  int status = training_add(training, first_parameters, 3, 1);
-  status += training_add(training, second_parameters, 2, 0);
+  int status = training_add_group(training, first_parameters, 3, 1);
+  status += training_add_group(training, second_parameters, 2, 0);
   if (status != 0) {
     training_destroy(training);
     return JOB_REFUSED;
@@ -77,7 +77,7 @@ static enum job_result make_started_training(void) {
     training_destroy(training);
     return JOB_REFUSED;
   }
-  double *gradient = training_gradient(training, 0);
+  double *gradient = training_begin_gradient(training, 0);
   if (gradient == NULL) {
     training_destroy(training);
     return JOB_REFUSED;
@@ -85,15 +85,15 @@ static enum job_result make_started_training(void) {
   gradient[0] = 0.5;
   gradient[1] = -0.25;
   gradient[2] = 1.0;
-  gradient = training_gradient(training, 1);
+  gradient = training_begin_gradient(training, 1);
   if (gradient == NULL) {
     training_destroy(training);
     return JOB_REFUSED;
   }
   gradient[0] = 0.25;
   gradient[1] = -1.0;
-  status = training_add_gradients(training, 0);
-  status += training_add_gradients(training, 1);
+  status = training_add_gradient(training, 0);
+  status += training_add_gradient(training, 1);
   status += training_step(training, 1.0);
   training_destroy(training);
   return (status == 0) ? JOB_DONE : JOB_REFUSED;
@@ -114,9 +114,9 @@ static enum job_result add_three_groups(void) {
   double first_parameters[] = {1.0};
   double second_parameters[] = {2.0, -1.0};
   double third_parameters[] = {3.0, -2.0, 1.0};
-  int status = training_add(training, first_parameters, 1, 1);
-  status += training_add(training, second_parameters, 2, 0);
-  status += training_add(training, third_parameters, 3, 1);
+  int status = training_add_group(training, first_parameters, 1, 1);
+  status += training_add_group(training, second_parameters, 2, 0);
+  status += training_add_group(training, third_parameters, 3, 1);
   training_destroy(training);
   return (status == 0) ? JOB_DONE : JOB_REFUSED;
 }
@@ -276,8 +276,8 @@ static struct training *make_two_group_training(double *first_parameters, double
   if (training == NULL) {
     return NULL;
   }
-  int status = training_add(training, first_parameters, 3, 1);
-  status += training_add(training, second_parameters, 2, 0);
+  int status = training_add_group(training, first_parameters, 3, 1);
+  status += training_add_group(training, second_parameters, 2, 0);
   if (status != 0) {
     training_destroy(training);
     return NULL;
@@ -295,21 +295,21 @@ static struct training *make_two_group_training(double *first_parameters, double
  *   0 on success, 1 otherwise.
  */
 static int take_one_step(struct training *training) {
-  double *gradient = training_gradient(training, 0);
+  double *gradient = training_begin_gradient(training, 0);
   if (gradient == NULL) {
     return 1;
   }
   gradient[0] = 0.5;
   gradient[1] = -0.25;
   gradient[2] = 1.0;
-  gradient = training_gradient(training, 1);
+  gradient = training_begin_gradient(training, 1);
   if (gradient == NULL) {
     return 1;
   }
   gradient[0] = 0.25;
   gradient[1] = -1.0;
-  int status = training_add_gradients(training, 0);
-  status += training_add_gradients(training, 1);
+  int status = training_add_gradient(training, 0);
+  status += training_add_gradient(training, 1);
   status += training_step(training, 1.0);
   return status;
 }
