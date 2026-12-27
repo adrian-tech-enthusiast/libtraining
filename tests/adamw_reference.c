@@ -1,3 +1,8 @@
+/**
+ * @file adamw_reference.c
+ * @brief AdamW straight from the paper, one parameter at a time.
+ */
+
 #include <math.h>
 #include <adamw.h>
 #include "adamw_reference.h"

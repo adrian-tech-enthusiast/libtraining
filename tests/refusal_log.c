@@ -1,3 +1,8 @@
+/**
+ * @file refusal_log.c
+ * @brief Keep the last messages of the library, and compare them with a reason.
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include <logger.h>

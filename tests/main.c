@@ -1,3 +1,8 @@
+/**
+ * @file main.c
+ * @brief The test program: it runs every group of tests.
+ */
+
 #include <stddef.h>
 #include <stdlib.h>
 #include <test.h>

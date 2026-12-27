@@ -1,12 +1,11 @@
+/**
+ * @file training_fixture.c
+ * @brief Create the training that the tests share, and give it gradients.
+ */
+
 #include <stddef.h>
 #include <test.h>
 #include "training_fixture.h"
-
-/**
- * A value that no test expects. A buffer is filled with it before the gradient is
- * written, so a value that is forgotten shows.
- */
-#define FORGOTTEN_VALUE 99.0
 
 /** {@inheritdoc} */
 const struct training_settings fixture_settings = {.learning_rate = FIXTURE_LEARNING_RATE, .weight_decay = FIXTURE_WEIGHT_DECAY, .patience = 10, .max_epochs = 200};
@@ -86,17 +85,19 @@ void fixture_destroy(struct training_fixture *fixture) {
 }
 
 /** {@inheritdoc} */
+void fixture_write_gradient(double *buffer, int group_index, const struct fixture_values *gradients) {
+  for (int i = 0; i < fixture_group_size(group_index); i++) {
+    buffer[i] = gradients->rows[group_index][i];
+  }
+}
+
+/** {@inheritdoc} */
 int fixture_add_gradient(struct training_fixture *fixture, int group_index, const struct fixture_values *gradients) {
   double *buffer = training_begin_gradient(fixture->training, group_index);
   if (buffer == NULL) {
     return 1;
   }
-  for (int i = 0; i < fixture_group_size(group_index); i++) {
-    buffer[i] = FORGOTTEN_VALUE;
-  }
-  for (int i = 0; i < fixture_group_size(group_index); i++) {
-    buffer[i] = gradients->rows[group_index][i];
-  }
+  fixture_write_gradient(buffer, group_index, gradients);
   return training_add_gradient(fixture->training, group_index);
 }
 

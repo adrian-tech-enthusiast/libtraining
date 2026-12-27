@@ -1,3 +1,8 @@
+/**
+ * @file training_epoch_unit_tests.h
+ * @brief The tests of the epochs, for the test program.
+ */
+
 #ifndef TRAINING_EPOCH_UNIT_TESTS_H
 #define TRAINING_EPOCH_UNIT_TESTS_H
 

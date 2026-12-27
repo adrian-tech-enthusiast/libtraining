@@ -1,3 +1,8 @@
+/**
+ * @file allocation_unit_tests.c
+ * @brief The tests of a training without memory, and of how often it asks for some.
+ */
+
 #include <stddef.h>
 #include <stdlib.h>
 #include <test.h>
@@ -100,12 +105,38 @@ static int check_start_without_memory(size_t request) {
   return failures;
 }
 
+/**
+ * Let one request of `training_start()` fail, and destroy the training right after
+ * it. Nothing may be left, or freed twice.
+ *
+ * @param size_t request
+ *   The request that fails, counted from 1.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_end_without_memory(size_t request) {
+  struct allocator_counter *counter = test_memory_counter();
+  size_t block_count = allocator_counter_blocks(counter);
+  struct training_fixture fixture;
+  if (fixture_create(&fixture, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  allocator_counter_fail_once(counter, request);
+  int status = training_start(fixture.training);
+  int failures = check_refusal("training_start() refuses", status == 1, "no memory", "a start without memory");
+  fixture_destroy(&fixture);
+  size_t left_count = allocator_counter_blocks(counter);
+  return failures + unit_test_report("training_destroy()", left_count == block_count, "it frees the rest after the failed start");
+}
+
 /** {@inheritdoc} */
 int run_allocation_unit_tests(void) {
   int failures = check_request_count();
   failures += check_setup_without_memory();
   for (size_t request = 1; request <= START_REQUESTS; request++) {
     failures += check_start_without_memory(request);
+    failures += check_end_without_memory(request);
   }
   failures += check_silence("nothing else was logged");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

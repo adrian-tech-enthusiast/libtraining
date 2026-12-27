@@ -1,3 +1,8 @@
+/**
+ * @file training_epoch_unit_tests.c
+ * @brief The tests of the epochs: when the training stops, and which one is the best.
+ */
+
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>

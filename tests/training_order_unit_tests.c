@@ -1,9 +1,13 @@
+/**
+ * @file training_order_unit_tests.c
+ * @brief The tests of calls in a wrong order, and of the loops that have to end.
+ */
+
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <test.h>
 #include "../include/training.h"
-#include "adamw_step_wrapper.h"
 #include "refusal_log.h"
 #include "training_fixture.h"
 #include "training_order_unit_tests.h"
@@ -78,8 +82,8 @@ static int check_before_the_start(void) {
 /**
  * Check that nothing changes the best parameters after the finish.
  *
- * Every group has a gradient then, and the first one waits for another. So each
- * call would succeed if the finish didn't end the training.
+ * The batch isn't complete then: every group has a gradient, and the first one waits
+ * for another. The reason of each refusal has to be the finish all the same.
  *
  * @return int
  *   The number of failed checks.
@@ -105,7 +109,8 @@ static int check_after_the_finish(void) {
 }
 
 /**
- * Let a step fail because a gradient isn't a number.
+ * Let a step fail because a gradient of the second group isn't a number, after the
+ * first group has changed.
  *
  * @param struct training_fixture *fixture
  *   The fixture, started.
@@ -120,8 +125,7 @@ static int step_with_bad_gradient(struct training_fixture *fixture) {
 }
 
 /**
- * Let a step fail because `adamw_step()` refuses the second group, after the first
- * one has changed.
+ * Let a step fail because the program has made a parameter infinite.
  *
  * @param struct training_fixture *fixture
  *   The fixture, started.
@@ -129,8 +133,8 @@ static int step_with_bad_gradient(struct training_fixture *fixture) {
  * @return int
  *   What `training_step()` returned.
  */
-static int step_with_refusing_adamw(struct training_fixture *fixture) {
-  adamw_step_refuse_call(2);
+static int step_with_bad_parameter(struct training_fixture *fixture) {
+  fixture->parameters.rows[1][0] = INFINITY;
   return fixture_step(fixture, &fixture_gradients);
 }
 
@@ -195,7 +199,7 @@ static int check_failed_step_row(const struct failed_step_row *row) {
 static int check_after_a_failed_step(void) {
   static const struct failed_step_row rows[] = {
     {"after a gradient that is not a number", step_with_bad_gradient},
-    {"after a refusal of adamw_step()", step_with_refusing_adamw},
+    {"after a parameter that is infinite", step_with_bad_parameter},
   };
   int failures = 0;
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -217,76 +221,197 @@ static int check_failed_step_without_best(void) {
     return fixture_report_failure();
   }
   int status = step_with_bad_gradient(&fixture);
-  int failures = check_refusal("training_step() refuses", status == 1, "a gradient is not finite", "a bad gradient in the first epoch");
+  int failures = check_refusal("training_step() refuses", status == 1, "adamw_step() refused a gradient or a parameter", "a bad gradient in the first epoch");
+  const struct fixture_values left = fixture.parameters;
   status = training_finish_with_best(fixture.training);
   failures += check_refusal("training_finish_with_best() refuses", status == 1, "no best epoch", "a finish without a best epoch");
-  failures += fixture_check_parameters("the first parameters stay", &fixture, &fixture_first_parameters);
+  failures += fixture_check_parameters("the refused finish changes no parameter", &fixture, &left);
   failures += check_is_not_running(fixture.training, "training ended by a failed step", "after both");
   fixture_destroy(&fixture);
   return failures;
 }
 
 /**
- * Check that the usual loop ends when the gradients are no numbers any more, for a
- * caller who looks at no status.
+ * Play an epoch with a gradient that isn't a number.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, started.
+ */
+static void play_epoch_with_bad_gradient(struct training_fixture *fixture) {
+  // The caller looks at no status here, and in the three functions below.
+  (void)step_with_bad_gradient(fixture);
+}
+
+/**
+ * Play an epoch whose step has a divisor of 0.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, started.
+ */
+static void play_epoch_with_divisor_0(struct training_fixture *fixture) {
+  (void)fixture_add_example(fixture, &fixture_gradients);
+  (void)training_step(fixture->training, 0.0);
+}
+
+/**
+ * Play an epoch that begins a gradient, and forgets to add it.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, started.
+ */
+static void play_epoch_without_add(struct training_fixture *fixture) {
+  (void)training_begin_gradient(fixture->training, 0);
+  (void)training_step(fixture->training, 1.0);
+}
+
+/**
+ * Play an epoch that forgets the last group.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, started.
+ */
+static void play_epoch_without_a_group(struct training_fixture *fixture) {
+  (void)fixture_add_gradient(fixture, 0, &fixture_gradients);
+  (void)fixture_add_gradient(fixture, 1, &fixture_gradients);
+  (void)training_step(fixture->training, 1.0);
+}
+
+/**
+ * An epoch that is wrong each time.
+ */
+struct wrong_epoch_row {
+
+  /**
+   * What is wrong with it.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * Plays the epoch.
+   *
+   * @var void (*play_epoch)(struct training_fixture *fixture).
+   */
+  void (*play_epoch)(struct training_fixture *fixture);
+
+  /**
+   * How many of them the loop has to play until it ends.
+   *
+   * @var int expected_epochs.
+   */
+  int expected_epochs;
+};
+
+/**
+ * Check that the usual loop ends though each of its epochs is refused, and that the
+ * best parameters can still be brought back. The patience is 10.
+ *
+ * @param const struct wrong_epoch_row *row
+ *   The epoch that the loop repeats.
  *
  * @return int
  *   The number of failed checks.
  */
-static int check_loop_with_bad_gradients(void) {
+static int check_wrong_epoch_row(const struct wrong_epoch_row *row) {
   struct training_fixture fixture;
   if (fixture_start(&fixture, &fixture_settings) != 0) {
     return fixture_report_failure();
   }
-
-  // Each epoch is better than the one before. From the third on, a gradient is bad.
-  struct fixture_values best = fixture_first_parameters;
-  int epoch = 0;
-  while (training_goes_on(fixture.training) != 0 && epoch < 100) {
-    epoch = epoch + 1;
-    if (epoch < 3) {
-      (void)fixture_step(&fixture, &fixture_gradients);
-      best = fixture.parameters;
-    } else {
-      (void)step_with_bad_gradient(&fixture);
-    }
-    (void)training_add_epoch(fixture.training, 1.0 / (double)epoch);
+  int status = fixture_step(&fixture, &fixture_gradients);
+  status += training_add_epoch(fixture.training, 1.0);
+  const struct fixture_values best = fixture.parameters;
+  int wrong_epochs = 0;
+  int refused_epochs = 0;
+  while (training_goes_on(fixture.training) != 0 && wrong_epochs < 100) {
+    row->play_epoch(&fixture);
+    // The loss is better than the best one. It must not count.
+    refused_epochs += training_add_epoch(fixture.training, 0.5);
+    wrong_epochs = wrong_epochs + 1;
   }
   refusal_log_clear();
-  int failures = unit_test_report("training_goes_on()", epoch == 3, "the loop ends with the failed step");
-  int status = training_finish_with_best(fixture.training);
-  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes after the loop");
-  failures += fixture_check_parameters("the second epoch's parameters come back", &fixture, &best);
+  int failures = unit_test_report("the loop ends in time", wrong_epochs == row->expected_epochs, row->name);
+  failures += unit_test_report("training_add_epoch() refuses each time", refused_epochs == wrong_epochs, row->name);
+  status += training_finish_with_best(fixture.training);
+  failures += unit_test_report("training_finish_with_best() accepts", status == 0, row->name);
+  failures += fixture_check_parameters("the best parameters come back after the loop", &fixture, &best);
   fixture_destroy(&fixture);
   return failures;
 }
 
 /**
- * Check that an epoch isn't counted in the middle of a batch.
+ * Check that a loop ends for a caller who looks at no status.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_loops_with_wrong_epochs(void) {
+  static const struct wrong_epoch_row rows[] = {
+    {"a gradient that is not a number", play_epoch_with_bad_gradient, 1},
+    {"a divisor of 0", play_epoch_with_divisor_0, 10},
+    {"a gradient that is never added", play_epoch_without_add, 10},
+    {"a group without a gradient", play_epoch_without_a_group, 10},
+  };
+  int failures = 0;
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    failures += check_wrong_epoch_row(&rows[i]);
+  }
+  return failures;
+}
+
+/**
+ * Refuse an epoch in the middle of a batch twice: after a gradient that was begun,
+ * and after one that was added.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, before its first gradient. Its second group has one afterwards.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_refused_epochs(struct training_fixture *fixture) {
+  const char *call = "training_add_epoch() refuses";
+  double *buffer = training_begin_gradient(fixture->training, 1);
+  if (buffer == NULL) {
+    return unit_test_report("training_begin_gradient()", 0, "it begins a gradient of the second group");
+  }
+  int status = training_add_epoch(fixture->training, 1.0);
+  int failures = check_refusal(call, status == 1, "a gradient was begun and not added", "an epoch after a gradient that was begun");
+  fixture_write_gradient(buffer, 1, &fixture_gradients);
+  status = training_add_gradient(fixture->training, 1);
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the gradient");
+  status = training_add_epoch(fixture->training, 1.0);
+  failures += check_refusal(call, status == 1, "a gradient was added and not stepped", "an epoch after a gradient that was added");
+  return failures;
+}
+
+/**
+ * Check that a caller who completes the batch after a refused epoch goes on, that the
+ * refused epochs were counted, and that none of them became the best one.
  *
  * @return int
  *   The number of failed checks.
  */
 static int check_epoch_in_a_batch(void) {
-  const char *call = "training_add_epoch() refuses";
+  struct training_settings settings = fixture_settings;
+  settings.max_epochs = 3;
   struct training_fixture fixture;
-  if (fixture_start(&fixture, &fixture_settings) != 0) {
+  if (fixture_start(&fixture, &settings) != 0) {
     return fixture_report_failure();
   }
-  struct training *training = fixture.training;
-  const double *buffer = training_begin_gradient(training, 1);
-  int failures = unit_test_report("training_begin_gradient()", buffer != NULL, "it begins a gradient of the second group");
-  int status = training_add_epoch(training, 1.0);
-  failures += check_refusal(call, status == 1, "a gradient was begun and not added", "an epoch after a gradient that was begun");
+  int failures = check_refused_epochs(&fixture);
+  int status = fixture_add_gradient(&fixture, 0, &fixture_gradients);
+  status += fixture_add_gradient(&fixture, 2, &fixture_gradients);
+  status += training_step(fixture.training, 1.0);
+  const struct fixture_values best = fixture.parameters;
+  status += training_add_epoch(fixture.training, 2.0);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it takes the epoch after the step");
 
-  status = fixture_add_gradient(&fixture, 1, &fixture_gradients);
-  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the gradient");
-  status = training_add_epoch(training, 1.0);
-  failures += check_refusal(call, status == 1, "a gradient was added and not stepped", "an epoch after a gradient that was added");
-
-  status = fixture_step(&fixture, &fixture_gradients);
-  status += training_add_epoch(training, 1.0);
-  failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch after the step");
+  int goes_on = training_goes_on(fixture.training);
+  failures += unit_test_report("training_goes_on()", goes_on == 0, "the two refused epochs count for the most epochs");
+  status = training_finish_with_best(fixture.training);
+  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes with the third epoch");
+  failures += fixture_check_parameters("no refused epoch is the best", &fixture, &best);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -297,7 +422,7 @@ int run_training_order_unit_tests(void) {
   failures += check_after_the_finish();
   failures += check_after_a_failed_step();
   failures += check_failed_step_without_best();
-  failures += check_loop_with_bad_gradients();
+  failures += check_loops_with_wrong_epochs();
   failures += check_epoch_in_a_batch();
   failures += check_silence("nothing else was logged");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

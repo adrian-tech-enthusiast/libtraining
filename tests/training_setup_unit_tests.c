@@ -1,3 +1,8 @@
+/**
+ * @file training_setup_unit_tests.c
+ * @brief The tests of the settings, the groups and the start.
+ */
+
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -14,7 +19,7 @@
  */
 #define RATE_REASON "learning rate is not finite or not positive"
 #define DECAY_REASON "weight decay is not finite or negative"
-#define PRODUCT_REASON "learning rate times weight decay is above 1"
+#define PRODUCT_REASON "learning rate times weight decay is 1 or above"
 
 /**
  * Settings, and what `training_create()` has to do with them.
@@ -44,7 +49,8 @@ struct settings_row {
 };
 
 /**
- * Create a training with the settings of one row.
+ * Create a training with the settings of one row. When they are right, it has to
+ * start too.
  *
  * @param const struct settings_row *row
  *   The row.
@@ -54,12 +60,16 @@ struct settings_row {
  */
 static int check_settings_row(const struct settings_row *row) {
   struct training *training = training_create(&row->settings);
-  int is_refused = training == NULL;
-  training_destroy(training);
-  if (row->reason == NULL) {
-    return unit_test_report("training_create() accepts", is_refused == 0, row->name);
+  if (row->reason != NULL) {
+    int is_refused = training == NULL;
+    training_destroy(training);
+    return check_refusal("training_create() refuses", is_refused, row->reason, row->name);
   }
-  return check_refusal("training_create() refuses", is_refused, row->reason, row->name);
+  double values[1] = {1.0};
+  int status = training_add_group(training, values, 1, 1);
+  status += training_start(training);
+  training_destroy(training);
+  return unit_test_report("training_create() and training_start() accept", status == 0, row->name);
 }
 
 /**
@@ -74,19 +84,21 @@ static int check_settings(void) {
     {"a negative learning rate", {-0.1, 0.01, 10, 200}, RATE_REASON},
     {"a learning rate that is not a number", {NAN, 0.01, 10, 200}, RATE_REASON},
     {"an infinite learning rate", {INFINITY, 0.01, 10, 200}, RATE_REASON},
+    {"a learning rate a little above 1e100", {1.0000000000000002e100, 0.0, 10, 200}, "learning rate is above ADAMW_LARGEST_LEARNING_RATE"},
     {"a negative weight decay", {0.1, -0.01, 10, 200}, DECAY_REASON},
     {"a weight decay that is not a number", {0.1, NAN, 10, 200}, DECAY_REASON},
     {"an infinite weight decay", {0.1, INFINITY, 10, 200}, DECAY_REASON},
     {"a weight decay of minus infinity", {0.1, -INFINITY, 10, 200}, DECAY_REASON},
-    {"a product of the two that is a little above 1", {0.5, 2.0000000000000004, 10, 200}, PRODUCT_REASON},
-    {"a product of the two that is infinite", {DBL_MAX, 2.0, 10, 200}, PRODUCT_REASON},
+    {"a product of the two that is exactly 1", {0.5, 2.0, 10, 200}, PRODUCT_REASON},
+    {"a product of the two that is infinite", {1e100, DBL_MAX, 10, 200}, PRODUCT_REASON},
     {"a patience of 0", {0.1, 0.01, 0, 200}, "patience below 1"},
     {"a negative patience", {0.1, 0.01, -1, 200}, "patience below 1"},
     {"no epochs", {0.1, 0.01, 10, 0}, "max epochs below 1"},
     {"a negative number of epochs", {0.1, 0.01, 10, -3}, "max epochs below 1"},
     {"the usual settings", {0.1, 0.01, 10, 200}, NULL},
     {"a weight decay of 0", {0.1, 0.0, 10, 200}, NULL},
-    {"a product of the two that is exactly 1", {0.5, 2.0, 10, 200}, NULL},
+    {"the largest learning rate", {1e100, 0.0, 10, 200}, NULL},
+    {"a product of the two that is a little below 1", {0.5, 1.9999999999999998, 10, 200}, NULL},
     {"a patience of 1 and one epoch", {0.1, 0.01, 1, 1}, NULL},
   };
   struct training *training = training_create(NULL);
@@ -98,36 +110,67 @@ static int check_settings(void) {
 }
 
 /**
+ * A call to `training_add_group()` that is refused.
+ */
+struct refused_group_row {
+
+  /**
+   * What is wrong with it.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * The number of values that the call gives.
+   *
+   * @var int parameter_count.
+   */
+  int parameter_count;
+
+  /**
+   * The decay flag that it gives.
+   *
+   * @var int use_weight_decay.
+   */
+  int use_weight_decay;
+
+  /**
+   * The reason of the refusal.
+   *
+   * @var const char *reason.
+   */
+  const char *reason;
+};
+
+/**
  * Check which groups are refused, and that a refused one isn't counted.
  *
  * @return int
  *   The number of failed checks.
  */
 static int check_groups(void) {
+  static const struct refused_group_row rows[] = {
+    {"a count of 0", 0, 1, "parameter count below 1"},
+    {"a negative count", -2, 1, "parameter count below 1"},
+    {"a decay flag of 2", 2, 2, "use_weight_decay is neither 0 nor 1"},
+    {"a decay flag of -1", 2, -1, "use_weight_decay is neither 0 nor 1"},
+  };
   const char *call = "training_add_group() refuses";
-  struct training_fixture fixture;
-  if (fixture_create(&fixture, &fixture_settings) != 0) {
-    return fixture_report_failure();
-  }
-  struct training *training = fixture.training;
+  struct training *training = training_create(&fixture_settings);
   double values[2] = {1.0, -2.0};
   int status = training_add_group(NULL, values, 2, 1);
   int failures = check_refusal(call, status == 1, "no training", "no training");
   status = training_add_group(training, NULL, 2, 1);
   failures += check_refusal(call, status == 1, "no parameters", "no parameters");
-  status = training_add_group(training, values, 0, 1);
-  failures += check_refusal(call, status == 1, "parameter count below 1", "a count of 0");
-  status = training_add_group(training, values, -2, 1);
-  failures += check_refusal(call, status == 1, "parameter count below 1", "a negative count");
-  status = training_add_group(training, values, 2, 2);
-  failures += check_refusal(call, status == 1, "use_weight_decay is neither 0 nor 1", "a decay flag of 2");
-  status = training_add_group(training, values, 2, -1);
-  failures += check_refusal(call, status == 1, "use_weight_decay is neither 0 nor 1", "a decay flag of -1");
-  int parameter_count = training_count_parameters(training);
-  failures += unit_test_report("training_count_parameters()", parameter_count == 8, "it counts no refused group");
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    status = training_add_group(training, values, rows[i].parameter_count, rows[i].use_weight_decay);
+    failures += check_refusal(call, status == 1, rows[i].reason, rows[i].name);
+  }
   status = training_add_group(training, values, 2, 1);
-  failures += unit_test_report("training_add_group()", status == 0, "it accepts the same values with a right call");
-  fixture_destroy(&fixture);
+  int parameter_count = training_count_parameters(training);
+  failures += unit_test_report("training_add_group()", status == 0 && parameter_count == 2, "it takes the same values with a right call, and counts no refused one");
+  training_destroy(training);
   return failures;
 }
 
@@ -215,8 +258,9 @@ static int check_overlaps(void) {
 }
 
 /**
- * Check that the number of all parameters fits an `int`. The library reads no
- * parameter before the start, so the group of `INT_MAX` values needs no such array.
+ * Check that the number of all parameters fits an `int`, for the first group and
+ * for a fourth one. The library reads no parameter before the start, so a group of
+ * `INT_MAX` values needs no such array.
  *
  * @return int
  *   The number of failed checks.
@@ -232,6 +276,15 @@ static int check_largest_total(void) {
   int parameter_count = training_count_parameters(training);
   failures += unit_test_report("training_count_parameters()", parameter_count == INT_MAX, "it gives INT_MAX");
   training_destroy(training);
+
+  // The three groups have 8 values, so INT_MAX - 8 more would fit.
+  struct training_fixture fixture;
+  if (fixture_create(&fixture, &fixture_settings) != 0) {
+    return failures + fixture_report_failure();
+  }
+  status = training_add_group(fixture.training, values, INT_MAX - 7, 1);
+  failures += check_refusal("training_add_group() refuses", status == 1, "total would pass INT_MAX", "one value more than fits beside three groups");
+  fixture_destroy(&fixture);
   return failures;
 }
 
