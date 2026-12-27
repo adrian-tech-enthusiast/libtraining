@@ -23,13 +23,15 @@ same parameters bit for bit.
 - **One frame for every group:** each group gets its own gradient sum, its
   own one-example gradient buffer and its own AdamW state, cleared, added,
   divided and stepped in the same order, every batch.
-- **Refusals with their reason logged:** a group without parameters, a
-  second start, a step without a gradient, a gradient begun but not added, a
-  gradient added twice, a gradient that is not finite, an epoch whose last
-  batch was not stepped, a divisor that is 0, negative or not finite, and a
-  step after the finish are all refused. Each refusal is logged through
-  liblogger, and the return value only says that it happened; the logger
-  stays silent until a program asks for messages.
+- **A wrong call is refused, with its reason:** two groups that share a
+  parameter, a step while a group has no gradient, a gradient that is added
+  twice, an epoch in the middle of a batch, a step after the finish, and more.
+  Nothing changes then. The return value says that the call was refused, and
+  the reason goes to liblogger, which stays silent until your program asks for
+  messages.
+- **A failed step ends the training:** when a gradient isn't a finite number, no
+  parameter changes, and `training_goes_on()` says no from then on. So your loop
+  ends, and `training_finish_with_best()` still brings the best parameters back.
 - **Repeatable:** groups step in the order they were added and examples are
   summed in the order they come, so two runs over the same input give the
   same bits.
@@ -122,105 +124,98 @@ folder in `PREFIX`.
 
 ### Example
 
-It trains a straight line, `y = 2x + 1`, on four examples. The weights and
-the bias are two groups: the weights take the weight decay and the bias does
-not. Each batch is all four examples, and the loss is half the squared
-error, so the gradient of one example is the error times `x` for the weight
-and the error for the bias. Each epoch is one batch, the loss on the
-held-out examples is counted with `training_add_epoch()`, and the loop
-ends on `training_goes_on()`, after which `training_finish_with_best()` restores
-the best epoch's parameters. The patience is 50 because the held-out
-loss swings for many epochs before it settles near the line, so a
-smaller patience would stop on a swing far from it:
+It finds the straight line `y = 2x + 1` from four examples. The weight and the
+bias are two groups, because only the weight takes the weight decay. The loss is
+half the squared error, so the gradient of one example is the error times `x` for
+the weight, and the error for the bias.
+
+Each epoch is one batch with all four examples. The loss on four other examples
+says which epoch is the best. It swings for many epochs before it settles, so the
+patience is 50: a smaller one would stop too early.
 
 ```c
 #include <stdio.h>
 #include <stdlib.h>
 #include <training.h>
 
+// The line that the training looks for.
+struct line {
+  double weight;
+  double bias;
+};
+
+// Points of y = 2x + 1: four to learn from, and four others to measure the loss.
+static const double xs[] = {0.0, 1.0, 2.0, 3.0};
+static const double ys[] = {1.0, 3.0, 5.0, 7.0};
+static const double held_out_xs[] = {0.5, 1.5, 2.5, 3.5};
+static const double held_out_ys[] = {2.0, 4.0, 6.0, 8.0};
+
+static double line_error(const struct line *line, double x, double y) {
+  return line->weight * x + line->bias - y;
+}
+
+// Add one example's gradient to a group with one parameter.
+static int add_gradient(struct training *training, int group_index, double value) {
+  double *gradient = training_begin_gradient(training, group_index);
+  if (gradient == NULL) {
+    return 1;
+  }
+  gradient[0] = value;
+  return training_add_gradient(training, group_index);
+}
+
+static int train_one_epoch(struct training *training, const struct line *line) {
+  int status = 0;
+  for (int i = 0; i < 4; i++) {
+    double error = line_error(line, xs[i], ys[i]);
+    status += add_gradient(training, 0, error * xs[i]);
+    status += add_gradient(training, 1, error);
+  }
+  if (status != 0) {
+    return 1;
+  }
+  return training_step(training, 4.0);
+}
+
+static double held_out_loss(const struct line *line) {
+  double sum = 0.0;
+  for (int i = 0; i < 4; i++) {
+    double error = line_error(line, held_out_xs[i], held_out_ys[i]);
+    sum = sum + 0.5 * error * error;
+  }
+  return sum / 4.0;
+}
+
+static int train(struct training *training, struct line *line) {
+  int status = training_add_group(training, &line->weight, 1, 1);
+  status += training_add_group(training, &line->bias, 1, 0);
+  status += training_start(training);
+  while (status == 0 && training_goes_on(training) != 0) {
+    status += train_one_epoch(training, line);
+    double loss = held_out_loss(line);
+    status += training_add_epoch(training, loss);
+  }
+  status += training_finish_with_best(training);
+  return status;
+}
+
 int main(void) {
   const struct training_settings settings = {.learning_rate = 0.05, .weight_decay = 0.01, .patience = 50, .max_epochs = 5000};
-  double weight = 0.0;
-  double bias = 0.0;
+  struct line line = {.weight = 0.0, .bias = 0.0};
   struct training *training = training_create(&settings);
-  if (training == NULL) {
-    fprintf(stderr, "Failed to create the training.\n");
-    return EXIT_FAILURE;
-  }
-  int status = training_add_group(training, &weight, 1, 1);
-  status += training_add_group(training, &bias, 1, 0);
-  status += training_start(training);
-  if (status != 0) {
-    fprintf(stderr, "Failed to set up the training.\n");
-    training_destroy(training);
-    return EXIT_FAILURE;
-  }
-
-  // The four examples: x and the true y = 2x + 1.
-  const double xs[] = {0.0, 1.0, 2.0, 3.0};
-  const double ys[] = {1.0, 3.0, 5.0, 7.0};
-  // The held-out examples: the model never learns from them.
-  const double held_out_xs[] = {0.5, 1.5, 2.5, 3.5};
-  const double held_out_ys[] = {2.0, 4.0, 6.0, 8.0};
-  while (training_goes_on(training) != 0) {
-    // One epoch: one batch over all four examples.
-    for (int example = 0; example < 4; example++) {
-      double prediction = weight * xs[example] + bias;
-      double error = prediction - ys[example];
-      double *gradient = training_begin_gradient(training, 0);
-      if (gradient == NULL) {
-        fprintf(stderr, "Failed to get the weight gradient.\n");
-        training_destroy(training);
-        return EXIT_FAILURE;
-      }
-      gradient[0] = error * xs[example];
-      status = training_add_gradient(training, 0);
-      gradient = training_begin_gradient(training, 1);
-      if (gradient == NULL) {
-        fprintf(stderr, "Failed to get the bias gradient.\n");
-        training_destroy(training);
-        return EXIT_FAILURE;
-      }
-      gradient[0] = error;
-      status += training_add_gradient(training, 1);
-      if (status != 0) {
-        fprintf(stderr, "Failed to add a gradient.\n");
-        training_destroy(training);
-        return EXIT_FAILURE;
-      }
-    }
-    status = training_step(training, 4.0);
-    if (status != 0) {
-      fprintf(stderr, "Failed to step the training.\n");
-      training_destroy(training);
-      return EXIT_FAILURE;
-    }
-    // The loss on the held-out examples: half the squared error, averaged.
-    double held_out_loss = 0.0;
-    for (int held_out = 0; held_out < 4; held_out++) {
-      double held_out_prediction = weight * held_out_xs[held_out] + bias;
-      double held_out_error = held_out_prediction - held_out_ys[held_out];
-      held_out_loss = held_out_loss + 0.5 * held_out_error * held_out_error;
-    }
-    held_out_loss = held_out_loss / 4.0;
-    status = training_add_epoch(training, held_out_loss);
-    if (status != 0) {
-      fprintf(stderr, "Failed to count the epoch.\n");
-      training_destroy(training);
-      return EXIT_FAILURE;
-    }
-  }
-  status = training_finish_with_best(training);
-  if (status != 0) {
-    fprintf(stderr, "Failed to finish the training.\n");
-    training_destroy(training);
-    return EXIT_FAILURE;
-  }
-  printf("weight: %.6f, bias: %.6f\n", weight, bias);
+  int status = train(training, &line);
   training_destroy(training);
+  if (status != 0) {
+    fprintf(stderr, "The training failed.\n");
+    return EXIT_FAILURE;
+  }
+  printf("weight: %.6f, bias: %.6f\n", line.weight, line.bias);
   return EXIT_SUCCESS;
 }
 ```
+
+`main()` doesn't ask whether `training_create()` gave a training: every other call
+refuses NULL, so `train()` fails then.
 
 It prints:
 
@@ -248,19 +243,45 @@ Each function is described in [`include/training.h`](include/training.h).
 | `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
 | `double *training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. |
 | `int training_add_gradient(struct training *training, int group_index)` | Adds the gradient that was begun to the group's sum. |
-| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. The next batch starts at 0. |
+| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. The next batch starts at 0. A step that fails, because a gradient isn't finite or `adamw_step()` refuses, ends the training. |
 | `const double *training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
-| `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 while the training is started, not finished, fewer than `max_epochs` epochs have been counted and fewer than `patience` epochs since the best loss have been counted, otherwise 0. |
+| `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. |
 | `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. |
 | `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
 | `int training_count_parameters(const struct training *training)` | How many parameters all groups have; 0 for NULL or no groups. |
 
-`struct training_settings` holds `double learning_rate` and `double
-weight_decay`, validated at create as in `adamw_state_create()`, and
-`int patience` and `int max_epochs`, each at least 1. The
-structure `struct training` is opaque: the library keeps the groups, the
-sums, the gradient buffers and the AdamW states, and frees them all in
-`training_destroy()`.
+`struct training_settings` has four fields: `learning_rate`, above 0;
+`weight_decay`, 0 or more, and at most 1 when it is multiplied by the learning
+rate; `patience` and `max_epochs`, each at least 1. `struct training` is opaque:
+the library keeps the groups, the sums, the gradient buffers and the AdamW
+states, and frees them all in `training_destroy()`.
+
+### From version 1 to version 2
+
+A training whose calls were all right gives the same bits as before. Five
+functions have a new name, and the compiler finds each place:
+
+| Version 1 | Version 2 |
+|---|---|
+| `training_add()` | `training_add_group()` |
+| `training_gradient()` | `training_begin_gradient()` |
+| `training_add_gradients()` | `training_add_gradient()` |
+| `training_step_gradient()` | `training_last_step_gradient()` |
+| `training_finish()` | `training_finish_with_best()` |
+
+These calls succeeded in version 1 and gave a wrong result. Version 2 refuses
+them, so look at the return values:
+
+- **`training_create()`** when the learning rate times the weight decay is above 1:
+  each step turned the sign of the parameters.
+- **`training_add_group()`** when the group shares a parameter with another one: it
+  took two steps each time.
+- **`training_step()`** when a gradient isn't finite: the parameters became NaN. The
+  training ends now, as the features above say.
+- **`training_add_epoch()`** in the middle of a batch: the rest of the batch counted
+  for the next epoch.
+- **Gradients and steps after the finish:** they changed the best parameters.
+
 
 ## License
 
