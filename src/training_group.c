@@ -196,6 +196,13 @@ static void training_group_begin_batch(struct training_group *group) {
 }
 
 /** {@inheritdoc} */
+double *training_group_begin_gradient(struct training_group *group) {
+  training_zero_array(group->gradient, group->parameter_count);
+  group->has_waiting_gradient = 1;
+  return group->gradient;
+}
+
+/** {@inheritdoc} */
 void training_group_add_gradient(struct training_group *group) {
   if (group->gradient_count == 0) {
     training_group_begin_batch(group);

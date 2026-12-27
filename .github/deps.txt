@@ -1,6 +1,6 @@
 # The libraries this one needs, in dependency order: name, tag, and public or private.
-liballocator v1.4.1 public
+liballocator v2.1.0 public
 libadamw v3.0.0 public
-liblogger v1.0.1 public
-libprng v2.2.1 public tests
+liblogger v2.0.0 public
+libprng v3.0.0 public tests
 libtest v1.5.0 public tests

@@ -416,6 +416,82 @@ static int check_epoch_in_a_batch(void) {
   return failures;
 }
 
+/**
+ * Limits that leave no epoch after the first one that isn't the best.
+ */
+struct last_epoch_row {
+
+  /**
+   * What the row shows.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * How many epochs without a better loss are allowed.
+   *
+   * @var int patience.
+   */
+  int patience;
+
+  /**
+   * How many epochs there are at most.
+   *
+   * @var int max_epochs.
+   */
+  int max_epochs;
+};
+
+/**
+ * Check that the last epoch can't be added again after it was refused in the middle of
+ * its batch.
+ *
+ * @param const struct last_epoch_row *row
+ *   The limits.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_last_epoch_row(const struct last_epoch_row *row) {
+  struct training_settings settings = fixture_settings;
+  settings.patience = row->patience;
+  settings.max_epochs = row->max_epochs;
+  struct training_fixture fixture;
+  if (fixture_start(&fixture, &settings) != 0) {
+    return fixture_report_failure();
+  }
+  int status = fixture_add_example(&fixture, &fixture_gradients);
+  int refusal = training_add_epoch(fixture.training, 1.0);
+  int failures = check_refusal("training_add_epoch() refuses", refusal == 1, "a gradient was added and not stepped", row->name);
+  status += training_step(fixture.training, 1.0);
+  failures += unit_test_report("training_step()", status == 0, "it completes the batch");
+  refusal = training_add_epoch(fixture.training, 1.0);
+  failures += check_refusal("training_add_epoch() refuses again", refusal == 1, "no epochs left", row->name);
+  refusal = training_finish_with_best(fixture.training);
+  failures += check_refusal("training_finish_with_best() refuses", refusal == 1, "no best epoch", row->name);
+  fixture_destroy(&fixture);
+  return failures;
+}
+
+/**
+ * Check both limits that can end a training with a refused epoch.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_last_epoch_in_a_batch(void) {
+  static const struct last_epoch_row rows[] = {
+    {"the only epoch that the patience allows", 1, 9},
+    {"the only epoch that there is", 5, 1},
+  };
+  int failures = 0;
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    failures += check_last_epoch_row(&rows[i]);
+  }
+  return failures;
+}
+
 /** {@inheritdoc} */
 int run_training_order_unit_tests(void) {
   int failures = check_before_the_start();
@@ -424,6 +500,7 @@ int run_training_order_unit_tests(void) {
   failures += check_failed_step_without_best();
   failures += check_loops_with_wrong_epochs();
   failures += check_epoch_in_a_batch();
+  failures += check_last_epoch_in_a_batch();
   failures += check_silence("nothing else was logged");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

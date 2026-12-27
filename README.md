@@ -4,19 +4,15 @@
 |---|---|
 | ![C11](.github/language.svg) | [![coverage](.github/coverage.svg)](https://github.com/adrian-tech-enthusiast/libtraining/actions/workflows/unit-tests.yml) |
 
-A C library that trains a model group by group with
-[Loshchilov and Hutter (2019)](https://arxiv.org/abs/1711.05101): it sums the
-gradients of a batch, divides them, and takes one AdamW step on each group.
-It also keeps the parameters of the best epoch on held-out examples and
-stops when no epoch has improved for a while, as in algorithm 7.1 of
-[Goodfellow, Bengio and Courville (2016)](https://www.deeplearningbook.org/contents/regularization.html),
-section 7.8.
-A group is a flat array of parameters that stands on its own, such as the
-weights of a layer or its bias. The caller owns the model, the data, the
-loss and its gradients, the order of the examples and the size of a batch;
-the library knows numbers only. Nothing is allocated between
-`training_start()` and `training_destroy()`, and the same input gives the
-same parameters bit for bit.
+A C library that trains a model group by group with [Loshchilov and Hutter
+(2019)](https://arxiv.org/abs/1711.05101): it sums the gradients of a batch, divides them, and takes
+one AdamW step on each group. It also keeps the parameters of the best epoch on held-out examples
+and stops when no epoch has improved for a while, as in algorithm 7.1 of [Goodfellow, Bengio and
+Courville (2016)](https://www.deeplearningbook.org/contents/regularization.html), section 7.8. A
+group is a flat array of parameters that stands on its own, such as the weights of a layer or its
+bias. The caller owns the model, the data, the loss and its gradients, the order of the examples and
+the size of a batch; the library knows numbers only. Nothing is allocated between `training_start()`
+and `training_destroy()`, and the same input gives the same parameters bit for bit.
 
 ## Features
 
@@ -65,7 +61,7 @@ What is different:
   divisor the caller passes, so a batch size, a weighted mean or any other
   positive finite divisor all work.
 - **The sums are the library's:** the caller writes one example's gradient
-  into the buffer `training_begin_gradient()` gives, and
+  into the buffer `training_begin_gradient()` gives, which is 0 everywhere, and
   `training_add_gradient()` adds it. The library knows which gradients were
   added, so it refuses one that is added twice.
 - **A maximum number of epochs:** the book stops only on patience; the
@@ -87,9 +83,9 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [1.4.1](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v1.4.1) or later | gives the memory, and lets your program replace where it comes from |
+| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [2.1.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v2.1.0) or later | gives the memory, and lets your program replace where it comes from |
 | [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.0.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.0.0) or later | takes one AdamW step on each group |
-| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [1.0.1](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v1.0.1) or later | logs why a call was refused, through the message interface |
+| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.0.0](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.0.0) or later | logs why a call was refused, through the message interface |
 
 The tests also need libtest and libprng.
 
@@ -133,7 +129,7 @@ the weight, and the error for the bias.
 
 Each epoch is one batch with all four examples. The loss on four other examples
 says which epoch is the best. It swings for many epochs before it settles, so the
-patience is 50: a smaller one would stop too early.
+training waits for 20 epochs without a better loss before it stops.
 
 ```c
 #include <stdio.h>
@@ -202,7 +198,12 @@ static int train(struct training *training, struct line *line) {
 }
 
 int main(void) {
-  const struct training_settings settings = {.learning_rate = 0.05, .weight_decay = 0.01, .patience = 50, .max_epochs = 5000};
+  const struct training_settings settings = {
+    .learning_rate = 0.05,
+    .weight_decay = 0.01,
+    .patience = 20,
+    .max_epochs = 5000
+  };
   struct line line = {.weight = 0.0, .bias = 0.0};
   struct training *training = training_create(&settings);
   int status = train(training, &line);
@@ -249,12 +250,12 @@ Each function is described in [`include/training.h`](include/training.h).
 | `void training_destroy(struct training *training)` | Frees the training; NULL does nothing. The parameters stay the caller's. |
 | `int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay)` | Adds a group of `parameter_count` parameters; 1 means it takes the settings' weight decay, 0 means it steps with 0. |
 | `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
-| `double *training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. NULL while the group's last gradient isn't added yet. |
+| `double *training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. Every value of it is 0, so you write only the others. NULL while the group's last gradient isn't added yet. |
 | `int training_add_gradient(struct training *training, int group_index)` | Adds the gradient that was begun to the group's sum. |
 | `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. Every group needs the same number of gradients. The next batch starts at 0. A step that fails, because `adamw_step()` refuses a gradient or a parameter, ends the training. |
 | `const double *training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
 | `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. |
-| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better. |
+| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better. An epoch without a step is counted like every other. |
 | `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
 | `int training_count_parameters(const struct training *training)` | How many parameters all groups have; 0 for NULL or no groups. |
 
@@ -297,6 +298,10 @@ them, so look at the return values:
 - **`training_add_epoch()`** in the middle of a batch: the rest of the batch counted
   for the next epoch. The refused epoch counts as one that isn't better.
 - **Gradients and steps after the finish:** they changed the best parameters.
+
+`training_begin_gradient()` gives a buffer with zeros each time. Version 1 gave the
+values of the example before, so a program that wrote only a part of them added the
+others a second time.
 
 ## Contributing
 

@@ -88,7 +88,7 @@ extern const struct fixture_values fixture_gradients;
 int fixture_group_size(int group_index);
 
 /**
- * Say if a group takes the weight decay.
+ * Tell whether a group takes the weight decay.
  *
  * @param int group_index
  *   The group, counted from 0.

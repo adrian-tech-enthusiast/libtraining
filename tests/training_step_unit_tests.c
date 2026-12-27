@@ -148,6 +148,32 @@ static int check_buffers(void) {
 }
 
 /**
+ * Check that each value of a buffer is 0 again for the next example. The first example
+ * writes all of them, and the second one touches no group: it adds each buffer as it is.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_sparse_gradients(void) {
+  static const struct fixture_values ones = {{{1.0, 1.0, 1.0}, {1.0, 1.0}, {1.0, 1.0, 1.0}}};
+  struct training_fixture fixture;
+  if (fixture_start(&fixture, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  int status = fixture_add_example(&fixture, &ones);
+  int missing_count = 0;
+  for (int group_index = 0; group_index < FIXTURE_GROUPS; group_index++) {
+    missing_count += (training_begin_gradient(fixture.training, group_index) == NULL);
+    status += training_add_gradient(fixture.training, group_index);
+  }
+  status += training_step(fixture.training, 1.0);
+  int failures = unit_test_report("training_step()", status == 0 && missing_count == 0, "it steps with an example that touches no group");
+  failures += check_last_gradient("nothing of the example before is in the buffer", &fixture, &ones);
+  fixture_destroy(&fixture);
+  return failures;
+}
+
+/**
  * Check that a gradient is added once for each time that it is begun, and that a
  * step needs new gradients.
  *
@@ -666,12 +692,12 @@ static int check_against_reference(void) {
   }
   struct adamw_reference reference;
   adamw_reference_start(&reference);
-  struct prng prng;
-  prng_seed(&prng, GRADIENT_SEED);
-  int failures = 0;
+  struct prng *prng = prng_create(GRADIENT_SEED);
+  int failures = unit_test_report("prng_create()", prng != NULL, "it makes the random gradients");
   for (int step = 0; step < 5; step++) {
-    failures += check_random_batch(&fixture, &reference, &prng);
+    failures += check_random_batch(&fixture, &reference, prng);
   }
+  prng_destroy(prng);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -692,16 +718,16 @@ static int check_same_bits(void) {
     fixture_destroy(&other);
     return fixture_report_failure();
   }
-  struct prng prng;
-  prng_seed(&prng, GRADIENT_SEED);
-  int failures = 0;
+  struct prng *prng = prng_create(GRADIENT_SEED);
+  int failures = unit_test_report("prng_create()", prng != NULL, "it makes the same gradients for both");
   for (int step = 0; step < 3; step++) {
-    struct fixture_values gradients = draw_gradients(&prng);
+    struct fixture_values gradients = draw_gradients(prng);
     int status = fixture_step(&fixture, &gradients);
     status += fixture_step(&other, &gradients);
     failures += unit_test_report("training_step()", status == 0, "it steps in both trainings");
     failures += fixture_check_parameters("the same gradients give the same bits", &fixture, &other.parameters);
   }
+  prng_destroy(prng);
   fixture_destroy(&fixture);
   fixture_destroy(&other);
   return failures;
@@ -711,6 +737,7 @@ static int check_same_bits(void) {
 int run_training_step_unit_tests(void) {
   int failures = check_group_index();
   failures += check_buffers();
+  failures += check_sparse_gradients();
   failures += check_single_use();
   failures += check_incomplete_batches();
   failures += check_divisors();
