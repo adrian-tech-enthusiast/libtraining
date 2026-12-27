@@ -20,18 +20,20 @@ same parameters bit for bit.
 
 ## Features
 
-- **One frame for every group:** each group gets its own gradient sum, its
-  own one-example gradient buffer and its own AdamW state, cleared, added,
-  divided and stepped in the same order, every batch.
+- **Groups that don't touch each other:** each group has its own gradient sum,
+  its own buffer for the gradient of one example, and its own AdamW state.
 - **A wrong call is refused, with its reason:** two groups that share a
-  parameter, a step while a group has no gradient, a gradient that is added
-  twice, an epoch in the middle of a batch, a step after the finish, and more.
-  Nothing changes then. The return value says that the call was refused, and
-  the reason goes to liblogger, which stays silent until your program asks for
-  messages.
-- **A failed step ends the training:** when a gradient isn't a finite number, no
-  parameter changes, and `training_goes_on()` says no from then on. So your loop
-  ends, and `training_finish_with_best()` still brings the best parameters back.
+  parameter, a step while a group has fewer gradients than another one, a
+  gradient that is added twice or never, an epoch in the middle of a batch, a
+  step after the finish, and more. The return value says that the call was
+  refused, and the reason goes to liblogger, which stays silent until your
+  program asks for messages.
+- **A failed step ends the training:** when a gradient isn't a number, or is too
+  large for a step, `training_goes_on()` says no from then on. So your loop ends,
+  and `training_finish_with_best()` still brings the best parameters back.
+- **Your loop always ends:** an epoch that is refused in the middle of a batch
+  counts as one that isn't better. So a mistake that repeats in each epoch uses
+  up the patience, also when your program looks at no return value.
 - **Repeatable:** groups step in the order they were added and examples are
   summed in the order they come, so two runs over the same input give the
   same bits.
@@ -64,8 +66,8 @@ What is different:
   positive finite divisor all work.
 - **The sums are the library's:** the caller writes one example's gradient
   into the buffer `training_begin_gradient()` gives, and
-  `training_add_gradient()` adds it, so a sum that is not cleared or a gradient used twice is refused
-  by the state of the group, not by the caller's memory.
+  `training_add_gradient()` adds it. The library knows which gradients were
+  added, so it refuses one that is added twice.
 - **A maximum number of epochs:** the book stops only on patience; the
   settings add `max_epochs`, which ends the training first when it is
   reached sooner.
@@ -86,7 +88,7 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 | Library | Version | What it does here |
 |---|---|---|
 | [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [1.4.1](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v1.4.1) or later | gives the memory, and lets your program replace where it comes from |
-| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [2.0.1](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v2.0.1) or later | takes one AdamW step on each group |
+| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.0.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.0.0) or later | takes one AdamW step on each group |
 | [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [1.0.1](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v1.0.1) or later | logs why a call was refused, through the message interface |
 
 The tests also need libtest and libprng.
@@ -114,9 +116,9 @@ version 1.1.0:
    ldconfig -p | grep libtraining.so
    ```
 
-To put the library into your program instead, link `libtraining.a` from the
-same release, and the three other libraries after it. To build the library
-yourself, clone the repository, run `.github/build.sh`, and then
+To put the library into your program instead, download `libtraining.a` from the
+same release, and link it as shown under [Compiling](#compiling). To build the
+library yourself, clone the repository, run `.github/build.sh`, and then
 `sudo .github/build.sh install`, which writes to `/usr/local`, or to the
 folder in `PREFIX`.
 
@@ -231,6 +233,12 @@ Save an example as `my_program.c`, and link it with the libraries:
 gcc -o my_program my_program.c -ltraining -ladamw -lallocator -llogger -lm
 ```
 
+With the static library, its file comes before the libraries that it needs:
+
+```bash
+gcc -o my_program my_program.c libtraining.a -ladamw -lallocator -llogger -lm
+```
+
 ## API
 
 Each function is described in [`include/training.h`](include/training.h).
@@ -241,18 +249,19 @@ Each function is described in [`include/training.h`](include/training.h).
 | `void training_destroy(struct training *training)` | Frees the training; NULL does nothing. The parameters stay the caller's. |
 | `int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay)` | Adds a group of `parameter_count` parameters; 1 means it takes the settings' weight decay, 0 means it steps with 0. |
 | `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
-| `double *training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. |
+| `double *training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. NULL while the group's last gradient isn't added yet. |
 | `int training_add_gradient(struct training *training, int group_index)` | Adds the gradient that was begun to the group's sum. |
-| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. The next batch starts at 0. A step that fails, because a gradient isn't finite or `adamw_step()` refuses, ends the training. |
+| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. Every group needs the same number of gradients. The next batch starts at 0. A step that fails, because `adamw_step()` refuses a gradient or a parameter, ends the training. |
 | `const double *training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
 | `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. |
-| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. |
+| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better. |
 | `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
 | `int training_count_parameters(const struct training *training)` | How many parameters all groups have; 0 for NULL or no groups. |
 
-`struct training_settings` has four fields: `learning_rate`, above 0;
-`weight_decay`, 0 or more, and at most 1 when it is multiplied by the learning
-rate; `patience` and `max_epochs`, each at least 1. `struct training` is opaque:
+`struct training_settings` has four fields: `learning_rate`, above 0 and at most
+1e100; `weight_decay`, 0 or more, and below 1 when it is multiplied by the
+learning rate; `patience` and `max_epochs`, each at least 1. `struct training` is
+opaque:
 the library keeps the groups, the sums, the gradient buffers and the AdamW
 states, and frees them all in `training_destroy()`.
 
@@ -272,16 +281,31 @@ functions have a new name, and the compiler finds each place:
 These calls succeeded in version 1 and gave a wrong result. Version 2 refuses
 them, so look at the return values:
 
-- **`training_create()`** when the learning rate times the weight decay is above 1:
-  each step turned the sign of the parameters.
+- **`training_create()`** when the learning rate times the weight decay is 1 or
+  above: each step forgot the parameters, or turned their sign. A learning rate
+  above 1e100 is refused too, because a parameter could become infinite.
 - **`training_add_group()`** when the group shares a parameter with another one: it
   took two steps each time.
-- **`training_step()`** when a gradient isn't finite: the parameters became NaN. The
-  training ends now, as the features above say.
+- **`training_begin_gradient()`** when the group's last gradient isn't added yet: that
+  one was lost. If you don't want it, fill its buffer with zeros, and add it.
+- **`training_step()`** when two groups have different numbers of gradients: one of
+  them was divided by the wrong number. A group that an example doesn't touch gets
+  a gradient of zeros.
+- **`training_step()`** when a gradient isn't a number, or is larger than 1e154 in
+  size: the parameters became NaN, or never moved again. The training ends now, as
+  the features above say. The groups before that one have had their step.
 - **`training_add_epoch()`** in the middle of a batch: the rest of the batch counted
-  for the next epoch.
+  for the next epoch. The refused epoch counts as one that isn't better.
 - **Gradients and steps after the finish:** they changed the best parameters.
 
+## Contributing
+
+Bug reports and pull requests are welcome.
+
+1. Fork the repository, and create a branch for your change.
+2. Make the change with a test for it, and run `.github/build.sh`, which builds the library and runs
+   the tests.
+3. Open a pull request that says what you changed and why.
 
 ## License
 
