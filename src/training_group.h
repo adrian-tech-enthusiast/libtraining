@@ -107,7 +107,7 @@ struct training_group {
  * @param int use_weight_decay
  *   The decay flag of the group.
  */
-void training_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay);
+void training_internal_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay);
 
 /**
  * Tell whether an array shares a value with a group.
@@ -122,7 +122,7 @@ void training_group_initialize(struct training_group *group, double *parameters,
  * @return int
  *   1 when it does, otherwise 0.
  */
-int training_group_overlaps(const struct training_group *group, const double *parameters, int parameter_count);
+int training_internal_group_overlaps(const struct training_group *group, const double *parameters, int parameter_count);
 
 /**
  * Allocate the workspace of one group: its arrays and its AdamW state.
@@ -134,9 +134,9 @@ int training_group_overlaps(const struct training_group *group, const double *pa
  *
  * @return int
  *   0 on success, 1 when the memory is missing. What was allocated stays with
- *   the group then, and `training_group_free_workspace()` frees it.
+ *   the group then, and `training_internal_group_free_workspace()` frees it.
  */
-int training_group_allocate_workspace(struct training_group *group, const struct training_settings *settings);
+int training_internal_group_allocate_workspace(struct training_group *group, const struct training_settings *settings);
 
 /**
  * Free the workspace of one group and set its pointers to NULL. A group without
@@ -145,7 +145,7 @@ int training_group_allocate_workspace(struct training_group *group, const struct
  * @param struct training_group *group
  *   The group.
  */
-void training_group_free_workspace(struct training_group *group);
+void training_internal_group_free_workspace(struct training_group *group);
 
 /**
  * Begin the gradient of one example: clear the buffer, which still holds the example
@@ -157,7 +157,7 @@ void training_group_free_workspace(struct training_group *group);
  * @return double*
  *   The buffer, `parameter_count` values, which stays the group's.
  */
-double *training_group_begin_gradient(struct training_group *group);
+double* training_internal_group_begin_gradient(struct training_group *group);
 
 /**
  * Add the gradient in one group's buffer to the group's sum. None waits then.
@@ -165,7 +165,7 @@ double *training_group_begin_gradient(struct training_group *group);
  * @param struct training_group *group
  *   The group.
  */
-void training_group_add_gradient(struct training_group *group);
+void training_internal_group_add_gradient(struct training_group *group);
 
 /**
  * Take one AdamW step on one group, with the mean gradient of its batch.
@@ -180,7 +180,7 @@ void training_group_add_gradient(struct training_group *group);
  *   0 on success, 1 when `adamw_step()` refuses. The parameters stay as they are
  *   then.
  */
-int training_group_step(struct training_group *group, double divisor);
+int training_internal_group_step(struct training_group *group, double divisor);
 
 /**
  * Keep a copy of one group's parameters as its best ones.
@@ -188,14 +188,14 @@ int training_group_step(struct training_group *group, double divisor);
  * @param struct training_group *group
  *   The group, with a workspace.
  */
-void training_group_save_parameters(struct training_group *group);
+void training_internal_group_save_parameters(struct training_group *group);
 
 /**
  * Give one group the copy of its best parameters back.
  *
  * @param struct training_group *group
- *   The group, with a copy that `training_group_save_parameters()` made.
+ *   The group, with a copy that `training_internal_group_save_parameters()` made.
  */
-void training_group_restore_parameters(struct training_group *group);
+void training_internal_group_restore_parameters(struct training_group *group);
 
 #endif // TRAINING_GROUP_H

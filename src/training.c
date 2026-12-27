@@ -273,7 +273,7 @@ static void training_initialize(struct training *training, const struct training
  * @return struct training*
  *   The training, or NULL when the memory is missing, which is logged.
  */
-static struct training *training_create_initialized(const struct training_settings *settings) {
+static struct training* training_create_initialized(const struct training_settings *settings) {
   struct training *training = allocator_allocate(1, sizeof(*training));
   if (training == NULL) {
     training_log_refusal("no memory");
@@ -284,7 +284,7 @@ static struct training *training_create_initialized(const struct training_settin
 }
 
 /** {@inheritdoc} */
-struct training *training_create(const struct training_settings *settings) {
+struct training* training_create(const struct training_settings *settings) {
   if (!training_settings_are_valid(settings)) {
     return NULL;
   }
@@ -299,7 +299,7 @@ struct training *training_create(const struct training_settings *settings) {
  */
 static void training_free_workspaces(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
-    training_group_free_workspace(&training->groups[i]);
+    training_internal_group_free_workspace(&training->groups[i]);
   }
 }
 
@@ -371,7 +371,7 @@ static int training_total_fits_an_int(const struct training *training, int param
  */
 static int training_has_group_that_overlaps(const struct training *training, const double *parameters, int parameter_count) {
   for (size_t i = 0; i < training->group_count; i++) {
-    if (training_group_overlaps(&training->groups[i], parameters, parameter_count)) {
+    if (training_internal_group_overlaps(&training->groups[i], parameters, parameter_count)) {
       return 1;
     }
   }
@@ -426,7 +426,7 @@ static int training_add_group_is_allowed(const struct training *training, const 
  */
 static void training_append_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   struct training_group *new_group = &training->groups[training->group_count];
-  training_group_initialize(new_group, parameters, parameter_count, use_weight_decay);
+  training_internal_group_initialize(new_group, parameters, parameter_count, use_weight_decay);
   training->group_count = training->group_count + 1;
 }
 
@@ -477,7 +477,7 @@ static int training_start_is_allowed(const struct training *training) {
  */
 static int training_allocate_workspaces(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
-    if (training_group_allocate_workspace(&training->groups[i], &training->settings) != 0) {
+    if (training_internal_group_allocate_workspace(&training->groups[i], &training->settings) != 0) {
       training_free_workspaces(training);
       return 1;
     }
@@ -588,7 +588,7 @@ static int training_has_group(const struct training *training, int group_index) 
  *   The group, which stays the training's, or NULL when the index is outside
  *   the list.
  */
-static struct training_group *training_find_group(const struct training *training, int group_index) {
+static struct training_group* training_find_group(const struct training *training, int group_index) {
   if (!training_has_group(training, group_index)) {
     training_log_refusal("group index out of range");
     return NULL;
@@ -597,7 +597,7 @@ static struct training_group *training_find_group(const struct training *trainin
 }
 
 /** {@inheritdoc} */
-double *training_begin_gradient(struct training *training, int group_index) {
+double* training_begin_gradient(struct training *training, int group_index) {
   if (!training_learning_is_allowed(training)) {
     return NULL;
   }
@@ -609,7 +609,7 @@ double *training_begin_gradient(struct training *training, int group_index) {
     training_log_refusal("a gradient was begun and not added");
     return NULL;
   }
-  return training_group_begin_gradient(group);
+  return training_internal_group_begin_gradient(group);
 }
 
 /** {@inheritdoc} */
@@ -624,7 +624,7 @@ int training_add_gradient(struct training *training, int group_index) {
   if (group->has_waiting_gradient == 0) {
     return training_refuse("no gradient was begun");
   }
-  training_group_add_gradient(group);
+  training_internal_group_add_gradient(group);
   return 0;
 }
 
@@ -745,7 +745,7 @@ static int training_step_is_allowed(const struct training *training, double divi
  */
 static int training_step_groups(struct training *training, double divisor) {
   for (size_t i = 0; i < training->group_count; i++) {
-    if (training_group_step(&training->groups[i], divisor) != 0) {
+    if (training_internal_group_step(&training->groups[i], divisor) != 0) {
       return 1;
     }
   }
@@ -765,7 +765,7 @@ int training_step(struct training *training, double divisor) {
 }
 
 /** {@inheritdoc} */
-const double *training_last_step_gradient(const struct training *training, int group_index) {
+const double* training_last_step_gradient(const struct training *training, int group_index) {
   if (!training_use_is_allowed(training)) {
     return NULL;
   }
@@ -882,7 +882,7 @@ static int training_loss_is_best(const struct training *training, double loss) {
  */
 static void training_save_best_parameters(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
-    training_group_save_parameters(&training->groups[i]);
+    training_internal_group_save_parameters(&training->groups[i]);
   }
 }
 
@@ -894,7 +894,7 @@ static void training_save_best_parameters(struct training *training) {
  */
 static void training_restore_best_parameters(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
-    training_group_restore_parameters(&training->groups[i]);
+    training_internal_group_restore_parameters(&training->groups[i]);
   }
 }
 
