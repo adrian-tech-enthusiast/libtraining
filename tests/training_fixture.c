@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <test.h>
+#include "case_name.h"
 #include "training_fixture.h"
 
 /** {@inheritdoc} */
@@ -124,7 +125,8 @@ int fixture_check_parameters(const char *name, const struct training_fixture *fi
   int failures = 0;
   for (int i = 0; i < FIXTURE_GROUPS; i++) {
     size_t size = (size_t)fixture_group_size(i);
-    failures += unit_test_identical(name, fixture->parameters.rows[i], expected->rows[i], size);
+    struct case_name group_name = case_name_with_group(name, i);
+    failures += unit_test_identical(group_name.text, fixture->parameters.rows[i], expected->rows[i], size);
   }
   return failures;
 }

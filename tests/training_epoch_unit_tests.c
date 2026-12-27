@@ -113,12 +113,12 @@ static int check_limit_row(const struct limit_row *row) {
     epochs = epochs + 1;
   }
   int goes_on = training_goes_on(fixture.training);
-  int failures = unit_test_report("training_add_epoch()", status == 0, "it counts each epoch while the training goes on");
+  int failures = unit_test_report("training_add_epoch() counts each epoch", status == 0, row->name);
   failures += unit_test_report("the number of epochs", epochs == row->expected_epochs, row->name);
   failures += unit_test_report("training_goes_on()", goes_on == row->expected_goes_on, row->name);
   if (row->expected_goes_on == 0) {
     status = training_add_epoch(fixture.training, 0.5);
-    failures += check_refusal("training_add_epoch() refuses", status == 1, "no epochs left", "an epoch after the last one");
+    failures += check_refusal("training_add_epoch() refuses one more", status == 1, "no epochs left", row->name);
   }
   fixture_destroy(&fixture);
   return failures;
@@ -222,11 +222,11 @@ static int check_best_row(const struct best_row *row) {
       best = fixture.parameters;
     }
   }
-  int failures = unit_test_report("training_add_epoch()", status == 0, "it takes a step and counts the epoch each time");
+  int failures = unit_test_report("training_step() and training_add_epoch() take each epoch", status == 0, row->name);
   int goes_on = training_goes_on(fixture.training);
-  failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops after the last loss");
+  failures += unit_test_report("training_goes_on() stops after the last loss", goes_on == 0, row->name);
   status = training_finish_with_best(fixture.training);
-  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes");
+  failures += unit_test_report("training_finish_with_best() finishes", status == 0, row->name);
   failures += fixture_check_parameters(row->name, &fixture, &best);
   fixture_destroy(&fixture);
   return failures;
@@ -272,7 +272,7 @@ static int check_no_best_epoch(void) {
   failures += unit_test_report("training_add_epoch()", status == 0, "it counts a loss that is not a number and an infinite one");
   status = training_finish_with_best(training);
   failures += check_refusal("training_finish_with_best() refuses", status == 1, "no best epoch", "a finish after two losses that are not finite");
-  failures += fixture_check_parameters("the refused finish changes no parameter", &fixture, &fixture_first_parameters);
+  failures += fixture_check_parameters("the refused finish after two losses that are not finite changes no parameter", &fixture, &fixture_first_parameters);
   int goes_on = training_goes_on(training);
   failures += unit_test_report("training_goes_on()", goes_on == 1, "it goes on after the refused finish");
 
@@ -311,6 +311,6 @@ int run_training_epoch_unit_tests(void) {
   failures += check_best_parameters();
   failures += check_no_best_epoch();
   failures += check_epoch_without_a_step();
-  failures += check_silence("nothing else was logged");
+  failures += check_silence("nothing else was logged by the epochs");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

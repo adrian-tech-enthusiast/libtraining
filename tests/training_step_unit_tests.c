@@ -10,6 +10,7 @@
 #include <test.h>
 #include "../include/training.h"
 #include "adamw_reference.h"
+#include "case_name.h"
 #include "refusal_log.h"
 #include "training_fixture.h"
 #include "training_step_unit_tests.h"
@@ -51,7 +52,7 @@ static struct fixture_values mean_of_two(const struct fixture_values *first, con
  * Check the gradient of the last step, for every group and bit for bit.
  *
  * @param const char *name
- *   What has just happened, for the pass or fail line.
+ *   What has just happened, for the pass or fail lines: each group has one.
  * @param const struct training_fixture *fixture
  *   The fixture.
  * @param const struct fixture_values *expected
@@ -65,7 +66,8 @@ static int check_last_gradient(const char *name, const struct training_fixture *
   for (int i = 0; i < FIXTURE_GROUPS; i++) {
     const double *gradient = training_last_step_gradient(fixture->training, i);
     size_t size = (size_t)fixture_group_size(i);
-    failures += unit_test_identical(name, gradient, expected->rows[i], size);
+    struct case_name group_name = case_name_with_group(name, i);
+    failures += unit_test_identical(group_name.text, gradient, expected->rows[i], size);
   }
   return failures;
 }
@@ -132,7 +134,7 @@ static int check_buffers(void) {
   if (fixture_start(&fixture, &fixture_settings) != 0) {
     return fixture_report_failure();
   }
-  double *first = training_begin_gradient(fixture.training, 0);
+  const double *first = training_begin_gradient(fixture.training, 0);
   const double *second = training_begin_gradient(fixture.training, 1);
   int failures = unit_test_report(call, first != NULL && second != NULL, "it gives the buffers of two groups");
   failures += unit_test_report(call, first != second, "each group has its own buffer");
@@ -237,7 +239,7 @@ static int add_to_other_groups(struct training_fixture *fixture, int left_out_gr
  * @param const char *reason
  *   The reason that has to be logged.
  * @param const char *name
- *   What is wrong with the batch, for the pass or fail line.
+ *   What is wrong with the batch, for the pass or fail lines.
  *
  * @return int
  *   The number of failed checks.
@@ -245,7 +247,8 @@ static int add_to_other_groups(struct training_fixture *fixture, int left_out_gr
 static int check_refused_step(struct training_fixture *fixture, const char *reason, const char *name) {
   int status = training_step(fixture->training, 2.0);
   int failures = check_refusal("training_step() refuses", status == 1, reason, name);
-  return failures + fixture_check_parameters("the refused step changes no parameter", fixture, &fixture_first_parameters);
+  struct case_name parameter_name = case_name_with_part("the refused step changes no parameter", name);
+  return failures + fixture_check_parameters(parameter_name.text, fixture, &fixture_first_parameters);
 }
 
 /**
@@ -264,16 +267,20 @@ static int check_late_group(int late_group) {
     return fixture_report_failure();
   }
   int status = add_to_other_groups(&fixture, late_group, &fixture_gradients);
-  int failures = check_refused_step(&fixture, "a group has no gradient", "a step while a group has no gradient");
+  struct case_name missing_name = case_name_with_number("a step before the first gradient of group", late_group);
+  int failures = check_refused_step(&fixture, "a group has no gradient", missing_name.text);
   status += fixture_add_gradient(&fixture, late_group, &fixture_gradients);
   status += add_to_other_groups(&fixture, late_group, &other_gradients);
-  failures += check_refused_step(&fixture, "the groups have different numbers of gradients", "a step while a group has one gradient less");
+  struct case_name fewer_name = case_name_with_number("a step with one gradient less in group", late_group);
+  failures += check_refused_step(&fixture, "the groups have different numbers of gradients", fewer_name.text);
 
   status += fixture_add_gradient(&fixture, late_group, &other_gradients);
   status += training_step(fixture.training, 2.0);
-  failures += unit_test_report("training_step()", status == 0, "it steps once every group has both gradients");
+  struct case_name step_name = case_name_with_number("it steps once both gradients are there, the last one in group", late_group);
+  failures += unit_test_report("training_step()", status == 0, step_name.text);
   const struct fixture_values mean = mean_of_two(&fixture_gradients, &other_gradients, 2.0);
-  failures += check_last_gradient("the refused steps change no gradient", &fixture, &mean);
+  struct case_name gradient_name = case_name_with_number("the refused steps change no gradient, with the late group", late_group);
+  failures += check_last_gradient(gradient_name.text, &fixture, &mean);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -294,8 +301,10 @@ static int check_early_group(int early_group) {
   }
   int status = fixture_add_example(&fixture, &fixture_gradients);
   status += fixture_add_gradient(&fixture, early_group, &other_gradients);
-  int failures = unit_test_report("training_add_gradient()", status == 0, "it adds one gradient more to one group");
-  failures += check_refused_step(&fixture, "the groups have different numbers of gradients", "a step while a group has one gradient more");
+  struct case_name add_name = case_name_with_number("it adds one gradient more to group", early_group);
+  int failures = unit_test_report("training_add_gradient()", status == 0, add_name.text);
+  struct case_name more_name = case_name_with_number("a step with one gradient more in group", early_group);
+  failures += check_refused_step(&fixture, "the groups have different numbers of gradients", more_name.text);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -318,15 +327,18 @@ static int check_waiting_gradient(int waiting_group) {
   int status = fixture_add_example(&fixture, &fixture_gradients);
   status += add_to_other_groups(&fixture, waiting_group, &other_gradients);
   double *buffer = training_begin_gradient(fixture.training, waiting_group);
-  int failures = check_refused_step(&fixture, "a gradient was begun and not added", "a step while a gradient waits");
+  struct case_name waiting_name = case_name_with_number("a step while a gradient waits in group", waiting_group);
+  int failures = check_refused_step(&fixture, "a gradient was begun and not added", waiting_name.text);
   if (buffer != NULL) {
     fixture_write_gradient(buffer, waiting_group, &other_gradients);
   }
   status += training_add_gradient(fixture.training, waiting_group);
   status += training_step(fixture.training, 2.0);
-  failures += unit_test_report("training_step()", status == 0, "it steps once the gradient is added");
+  struct case_name step_name = case_name_with_number("it steps once the gradient is added to group", waiting_group);
+  failures += unit_test_report("training_step()", status == 0, step_name.text);
   const struct fixture_values mean = mean_of_two(&fixture_gradients, &other_gradients, 2.0);
-  failures += check_last_gradient("the step has the gradient that waited", &fixture, &mean);
+  struct case_name gradient_name = case_name_with_number("the step has the gradient that waited in group", waiting_group);
+  failures += check_last_gradient(gradient_name.text, &fixture, &mean);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -387,7 +399,7 @@ static int check_divisors(void) {
     return fixture_report_failure();
   }
   int status = fixture_add_example(&fixture, &fixture_gradients);
-  int failures = unit_test_report("training_add_gradient()", status == 0, "it adds an example");
+  int failures = unit_test_report("training_add_gradient()", status == 0, "it adds the example for the wrong divisors");
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     status = training_step(fixture.training, rows[i].divisor);
     failures += check_refusal("training_step() refuses", status == 1, "divisor is not finite or not positive", rows[i].name);
@@ -449,22 +461,28 @@ struct mean_row {
  *   The fixture.
  * @param int stepped_count
  *   How many groups have stepped, with the shared gradients.
+ * @param const char *name
+ *   Why the next group was refused, for the pass or fail lines.
  *
  * @return int
  *   The number of groups that are somewhere else.
  */
-static int check_stepped_groups(const struct training_fixture *fixture, int stepped_count) {
+static int check_stepped_groups(const struct training_fixture *fixture, int stepped_count, const char *name) {
   struct adamw_reference reference;
   adamw_reference_start(&reference);
   adamw_reference_step(&reference, &fixture_gradients);
+  struct case_name step_name = case_name_with_part("a group before the refused one has its step", name);
+  struct case_name rest_name = case_name_with_part("the refused group and those after it stay", name);
   int failures = 0;
   for (int i = 0; i < FIXTURE_GROUPS; i++) {
     size_t size = (size_t)fixture_group_size(i);
     const double *parameters = fixture->parameters.rows[i];
     if (i < stepped_count) {
-      failures += unit_test_array("a group before the refused one has its step", parameters, reference.parameters.rows[i], size, REFERENCE_TOLERANCE);
+      struct case_name group_name = case_name_with_group(step_name.text, i);
+      failures += unit_test_array(group_name.text, parameters, reference.parameters.rows[i], size, REFERENCE_TOLERANCE);
     } else {
-      failures += unit_test_identical("the refused group and those after it stay", parameters, fixture_first_parameters.rows[i], size);
+      struct case_name group_name = case_name_with_group(rest_name.text, i);
+      failures += unit_test_identical(group_name.text, parameters, fixture_first_parameters.rows[i], size);
     }
   }
   return failures;
@@ -487,10 +505,10 @@ static int check_refused_mean_row(const struct mean_row *row) {
   struct fixture_values gradients = fixture_gradients;
   gradients.rows[row->group_index][row->value_index] = row->value;
   int status = fixture_add_example(&fixture, &gradients);
-  int failures = unit_test_report("training_add_gradient()", status == 0, "it adds the bad gradient");
+  int failures = unit_test_report("training_add_gradient() adds the bad gradient", status == 0, row->name);
   status = training_step(fixture.training, row->divisor);
   failures += check_refusal("training_step() refuses", status == 1, "adamw_step() refused a gradient or a parameter", row->name);
-  failures += check_stepped_groups(&fixture, row->group_index);
+  failures += check_stepped_groups(&fixture, row->group_index, row->name);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -658,23 +676,28 @@ static struct fixture_values draw_gradients(struct prng *prng) {
  *   The reference.
  * @param struct prng *prng
  *   The generator.
+ * @param int step
+ *   The number of the step, for the pass or fail lines.
  *
  * @return int
  *   The number of failed checks.
  */
-static int check_random_batch(struct training_fixture *fixture, struct adamw_reference *reference, struct prng *prng) {
+static int check_random_batch(struct training_fixture *fixture, struct adamw_reference *reference, struct prng *prng, int step) {
   struct fixture_values first = draw_gradients(prng);
   struct fixture_values second = draw_gradients(prng);
   int status = fixture_add_example(fixture, &first);
   status += fixture_add_example(fixture, &second);
   status += training_step(fixture->training, 2.0);
-  int failures = unit_test_report("training_step()", status == 0, "it steps with two random examples");
+  struct case_name step_name = case_name_with_number("it steps with two random examples, step", step);
+  int failures = unit_test_report("training_step()", status == 0, step_name.text);
 
   struct fixture_values mean = mean_of_two(&first, &second, 2.0);
   adamw_reference_step(reference, &mean);
+  struct case_name place_name = case_name_with_number("the training is where the reference is after step", step);
   for (int i = 0; i < FIXTURE_GROUPS; i++) {
     size_t size = (size_t)fixture_group_size(i);
-    failures += unit_test_array("the group is where the reference is", fixture->parameters.rows[i], reference->parameters.rows[i], size, REFERENCE_TOLERANCE);
+    struct case_name group_name = case_name_with_group(place_name.text, i);
+    failures += unit_test_array(group_name.text, fixture->parameters.rows[i], reference->parameters.rows[i], size, REFERENCE_TOLERANCE);
   }
   return failures;
 }
@@ -694,8 +717,8 @@ static int check_against_reference(void) {
   adamw_reference_start(&reference);
   struct prng *prng = prng_create(GRADIENT_SEED);
   int failures = unit_test_report("prng_create()", prng != NULL, "it makes the random gradients");
-  for (int step = 0; step < 5; step++) {
-    failures += check_random_batch(&fixture, &reference, prng);
+  for (int step = 1; step <= 5; step++) {
+    failures += check_random_batch(&fixture, &reference, prng, step);
   }
   prng_destroy(prng);
   fixture_destroy(&fixture);
@@ -720,12 +743,14 @@ static int check_same_bits(void) {
   }
   struct prng *prng = prng_create(GRADIENT_SEED);
   int failures = unit_test_report("prng_create()", prng != NULL, "it makes the same gradients for both");
-  for (int step = 0; step < 3; step++) {
+  for (int step = 1; step <= 3; step++) {
     struct fixture_values gradients = draw_gradients(prng);
     int status = fixture_step(&fixture, &gradients);
     status += fixture_step(&other, &gradients);
-    failures += unit_test_report("training_step()", status == 0, "it steps in both trainings");
-    failures += fixture_check_parameters("the same gradients give the same bits", &fixture, &other.parameters);
+    struct case_name step_name = case_name_with_number("it steps in both trainings, step", step);
+    failures += unit_test_report("training_step()", status == 0, step_name.text);
+    struct case_name bits_name = case_name_with_number("the same gradients give the same bits after step", step);
+    failures += fixture_check_parameters(bits_name.text, &fixture, &other.parameters);
   }
   prng_destroy(prng);
   fixture_destroy(&fixture);
@@ -747,6 +772,6 @@ int run_training_step_unit_tests(void) {
   failures += check_two_batches();
   failures += check_against_reference();
   failures += check_same_bits();
-  failures += check_silence("nothing else was logged");
+  failures += check_silence("nothing else was logged by the gradients and the steps");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

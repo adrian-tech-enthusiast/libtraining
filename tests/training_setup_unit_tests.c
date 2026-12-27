@@ -101,7 +101,7 @@ static int check_settings(void) {
     {"a product of the two that is a little below 1", {0.5, 1.9999999999999998, 10, 200}, NULL},
     {"a patience of 1 and one epoch", {0.1, 0.01, 1, 1}, NULL},
   };
-  struct training *training = training_create(NULL);
+  const struct training *training = training_create(NULL);
   int failures = check_refusal("training_create() refuses", training == NULL, "no settings", "no settings");
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     failures += check_settings_row(&rows[i]);
@@ -225,7 +225,7 @@ static int check_overlap_row(const struct overlap_row *row) {
   struct training *training = training_create(&fixture_settings);
   int status = training_add_group(training, other_values, 1, 1);
   status += training_add_group(training, &values[2], 4, 1);
-  int failures = unit_test_report("training_add_group()", status == 0, "it accepts two groups that lie apart");
+  int failures = unit_test_report("training_add_group() accepts the two groups before", status == 0, row->name);
   status = training_add_group(training, &values[row->start], row->count, 1);
   training_destroy(training);
   if (row->is_refused == 0) {

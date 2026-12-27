@@ -5,11 +5,12 @@
 
 #include <stddef.h>
 #include <stdlib.h>
+#include <allocator_counter.h>
 #include <test.h>
 #include "../include/training.h"
 #include "allocation_unit_tests.h"
+#include "case_name.h"
 #include "refusal_log.h"
-#include "test_memory.h"
 #include "training_fixture.h"
 
 /**
@@ -31,7 +32,7 @@
  *   The number of failed checks.
  */
 static int check_request_count(void) {
-  const struct allocator_counter *counter = test_memory_counter();
+  const struct allocator_counter *counter = allocator_counter_of_program();
   size_t first_count = allocator_counter_calls(counter);
   struct training_fixture fixture;
   if (fixture_create(&fixture, &fixture_settings) != 0) {
@@ -60,7 +61,7 @@ static int check_request_count(void) {
  *   The number of failed checks.
  */
 static int check_room_for_a_group(void) {
-  const struct allocator_counter *counter = test_memory_counter();
+  const struct allocator_counter *counter = allocator_counter_of_program();
   struct training_fixture fixture;
   if (fixture_create(&fixture, &fixture_settings) != 0) {
     return fixture_report_failure();
@@ -135,7 +136,7 @@ static int count_wrong_groups(struct training *training) {
  *   The number of failed checks.
  */
 static int check_many_groups(void) {
-  struct allocator_counter *counter = test_memory_counter();
+  struct allocator_counter *counter = allocator_counter_of_program();
   double values[FIRST_ROOM + 1] = {0.0};
   struct training *training = training_create(&fixture_settings);
   int status = add_single_values(training, values, FIRST_ROOM);
@@ -161,7 +162,7 @@ static int check_many_groups(void) {
  *   The number of failed checks.
  */
 static int check_setup_without_memory(void) {
-  struct allocator_counter *counter = test_memory_counter();
+  struct allocator_counter *counter = allocator_counter_of_program();
   allocator_counter_fail_once(counter, 1);
   struct training *training = training_create(&fixture_settings);
   int failures = check_refusal("training_create() refuses", training == NULL, "no memory", "a training without memory");
@@ -194,17 +195,20 @@ static int check_start_without_memory(size_t request) {
   if (fixture_create(&fixture, &fixture_settings) != 0) {
     return fixture_report_failure();
   }
-  struct allocator_counter *counter = test_memory_counter();
+  struct allocator_counter *counter = allocator_counter_of_program();
   size_t block_count = allocator_counter_blocks(counter);
   allocator_counter_fail_once(counter, request);
   int status = training_start(fixture.training);
-  int failures = check_refusal("training_start() refuses", status == 1, "no memory", "a start without memory");
+  struct case_name refusal_name = case_name_with_number("no memory for request", (int)request);
+  int failures = check_refusal("training_start() refuses", status == 1, "no memory", refusal_name.text);
   size_t left_count = allocator_counter_blocks(counter);
-  failures += unit_test_report("training_start()", left_count == block_count, "it gives back what it had already");
+  struct case_name return_name = case_name_with_number("it gives back what it had before request", (int)request);
+  failures += unit_test_report("training_start()", left_count == block_count, return_name.text);
 
   status = training_start(fixture.training);
   status += fixture_step(&fixture, &fixture_gradients);
-  failures += unit_test_report("training_start()", status == 0, "it starts and steps when there is memory again");
+  struct case_name retry_name = case_name_with_number("it starts and steps when there is memory again for request", (int)request);
+  failures += unit_test_report("training_start()", status == 0, retry_name.text);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -220,7 +224,7 @@ static int check_start_without_memory(size_t request) {
  *   The number of failed checks.
  */
 static int check_end_without_memory(size_t request) {
-  struct allocator_counter *counter = test_memory_counter();
+  struct allocator_counter *counter = allocator_counter_of_program();
   size_t block_count = allocator_counter_blocks(counter);
   struct training_fixture fixture;
   if (fixture_create(&fixture, &fixture_settings) != 0) {
@@ -228,10 +232,12 @@ static int check_end_without_memory(size_t request) {
   }
   allocator_counter_fail_once(counter, request);
   int status = training_start(fixture.training);
-  int failures = check_refusal("training_start() refuses", status == 1, "no memory", "a start without memory");
+  struct case_name refusal_name = case_name_with_number("no memory before the end, for request", (int)request);
+  int failures = check_refusal("training_start() refuses", status == 1, "no memory", refusal_name.text);
   fixture_destroy(&fixture);
   size_t left_count = allocator_counter_blocks(counter);
-  return failures + unit_test_report("training_destroy()", left_count == block_count, "it frees the rest after the failed start");
+  struct case_name rest_name = case_name_with_number("it frees the rest after the failed request", (int)request);
+  return failures + unit_test_report("training_destroy()", left_count == block_count, rest_name.text);
 }
 
 /** {@inheritdoc} */
@@ -244,6 +250,6 @@ int run_allocation_unit_tests(void) {
     failures += check_start_without_memory(request);
     failures += check_end_without_memory(request);
   }
-  failures += check_silence("nothing else was logged");
+  failures += check_silence("nothing else was logged without memory");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

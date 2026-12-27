@@ -5,10 +5,10 @@
 
 #include <stddef.h>
 #include <stdlib.h>
+#include <allocator_counter.h>
 #include <test.h>
 #include "allocation_unit_tests.h"
 #include "refusal_log.h"
-#include "test_memory.h"
 #include "training_epoch_unit_tests.h"
 #include "training_order_unit_tests.h"
 #include "training_setup_unit_tests.h"
@@ -21,11 +21,14 @@
  *   EXIT_SUCCESS when all of them passed, otherwise EXIT_FAILURE.
  */
 int main(void) {
-  if (test_memory_start() != 0) {
+  struct allocator_counter *counter = allocator_counter_of_program();
+  if (allocator_counter_install(counter) != 0) {
+    // The program ends with a failure anyway.
     (void)unit_test_report("the counter", 0, "it stands before malloc()");
     return EXIT_FAILURE;
   }
   if (refusal_log_start() != 0) {
+    // The program ends with a failure anyway.
     (void)unit_test_report("the log", 0, "it keeps the messages");
     return EXIT_FAILURE;
   }
@@ -37,6 +40,5 @@ int main(void) {
     {"missing memory", run_allocation_unit_tests},
   };
   size_t group_count = sizeof(groups) / sizeof(groups[0]);
-  const struct allocator_counter *counter = test_memory_counter();
-  return unit_test_run_groups(groups, group_count, test_memory_blocks, counter);
+  return unit_test_run_groups(groups, group_count, allocator_counter_blocks_of_context, counter);
 }
