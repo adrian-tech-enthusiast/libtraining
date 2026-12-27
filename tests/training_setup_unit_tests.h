@@ -1,3 +1,8 @@
+/**
+ * @file training_setup_unit_tests.h
+ * @brief The tests of the setup, for the test program.
+ */
+
 #ifndef TRAINING_SETUP_UNIT_TESTS_H
 #define TRAINING_SETUP_UNIT_TESTS_H
 

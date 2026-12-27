@@ -1,3 +1,8 @@
+/**
+ * @file allocation_unit_tests.c
+ * @brief The tests of a training without memory, and of how often it asks for some.
+ */
+
 #include <stddef.h>
 #include <stdlib.h>
 #include <test.h>
@@ -40,6 +45,29 @@ static int check_request_count(void) {
   status += training_finish_with_best(fixture.training);
   size_t end_count = allocator_counter_calls(counter);
   failures += unit_test_report("a step, an epoch and the finish", status == 0 && end_count == start_count, "they ask for no memory");
+  fixture_destroy(&fixture);
+  return failures;
+}
+
+/**
+ * Check that a fourth group takes the room that the list of groups has already.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_room_for_a_group(void) {
+  const struct allocator_counter *counter = test_memory_counter();
+  struct training_fixture fixture;
+  if (fixture_create(&fixture, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  double values[1] = {5.0};
+  size_t first_count = allocator_counter_calls(counter);
+  int status = training_add_group(fixture.training, values, 1, 1);
+  size_t last_count = allocator_counter_calls(counter);
+  int parameter_count = training_count_parameters(fixture.training);
+  int failures = unit_test_report("training_add_group()", status == 0 && parameter_count == 9, "it takes a fourth group");
+  failures += unit_test_report("training_add_group()", last_count == first_count, "it asks for no memory while there is room");
   fixture_destroy(&fixture);
   return failures;
 }
@@ -100,12 +128,39 @@ static int check_start_without_memory(size_t request) {
   return failures;
 }
 
+/**
+ * Let one request of `training_start()` fail, and destroy the training right after
+ * it. Nothing may be left, or freed twice.
+ *
+ * @param size_t request
+ *   The request that fails, counted from 1.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_end_without_memory(size_t request) {
+  struct allocator_counter *counter = test_memory_counter();
+  size_t block_count = allocator_counter_blocks(counter);
+  struct training_fixture fixture;
+  if (fixture_create(&fixture, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  allocator_counter_fail_once(counter, request);
+  int status = training_start(fixture.training);
+  int failures = check_refusal("training_start() refuses", status == 1, "no memory", "a start without memory");
+  fixture_destroy(&fixture);
+  size_t left_count = allocator_counter_blocks(counter);
+  return failures + unit_test_report("training_destroy()", left_count == block_count, "it frees the rest after the failed start");
+}
+
 /** {@inheritdoc} */
 int run_allocation_unit_tests(void) {
   int failures = check_request_count();
+  failures += check_room_for_a_group();
   failures += check_setup_without_memory();
   for (size_t request = 1; request <= START_REQUESTS; request++) {
     failures += check_start_without_memory(request);
+    failures += check_end_without_memory(request);
   }
   failures += check_silence("nothing else was logged");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

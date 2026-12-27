@@ -1,3 +1,8 @@
+/**
+ * @file allocation_unit_tests.h
+ * @brief The tests of a training without memory, for the test program.
+ */
+
 #ifndef ALLOCATION_UNIT_TESTS_H
 #define ALLOCATION_UNIT_TESTS_H
 

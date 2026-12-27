@@ -141,8 +141,19 @@ int fixture_report_failure(void);
 void fixture_destroy(struct training_fixture *fixture);
 
 /**
- * Add the gradient of one example to one group. The rest of the buffer's old
- * values is overwritten first, so a value that is forgotten shows in the sum.
+ * Write the gradient of one group into its buffer.
+ *
+ * @param double *buffer
+ *   The buffer that `training_begin_gradient()` gave.
+ * @param int group_index
+ *   The group, counted from 0.
+ * @param const struct fixture_values *gradients
+ *   The gradients of all groups, of which this group takes its row.
+ */
+void fixture_write_gradient(double *buffer, int group_index, const struct fixture_values *gradients);
+
+/**
+ * Add the gradient of one example to one group.
  *
  * @param struct training_fixture *fixture
  *   The fixture, started.

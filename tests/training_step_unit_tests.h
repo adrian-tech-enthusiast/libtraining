@@ -1,3 +1,8 @@
+/**
+ * @file training_step_unit_tests.h
+ * @brief The tests of the gradients and the step, for the test program.
+ */
+
 #ifndef TRAINING_STEP_UNIT_TESTS_H
 #define TRAINING_STEP_UNIT_TESTS_H
 
