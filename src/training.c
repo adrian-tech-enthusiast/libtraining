@@ -2,11 +2,10 @@
 #include <limits.h>
 #include <math.h>
 #include <stddef.h>
-#include <string.h>
-#include <adamw.h>
 #include <allocator.h>
 #include <logger.h>
 #include "../include/training.h"
+#include "training_group.h"
 
 /**
  * What the library assumes about the machine. A compiler that has it otherwise
@@ -14,87 +13,6 @@
  */
 _Static_assert(INT_MAX == 2147483647, "libtraining needs an int of 32 bits: it counts the values of a group");
 _Static_assert(DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "libtraining needs the usual double of 64 bits (IEEE 754): its results depend on how that rounds");
-
-/**
- * One group of parameters and everything the training needs for it.
- */
-struct training_group {
-
-  /**
-   * The group's parameters, the caller's array.
-   *
-   * @var double *parameters.
-   */
-  double *parameters;
-
-  /**
-   * The number of parameter values in the group.
-   *
-   * @var int parameter_count.
-   */
-  int parameter_count;
-
-  /**
-   * 1 when the group takes the settings' weight decay, otherwise 0.
-   *
-   * @var int use_weight_decay.
-   */
-  int use_weight_decay;
-
-  /**
-   * The sum of the batch's gradients, one value per parameter, which the step
-   * divides; NULL until `training_start()`.
-   *
-   * @var double *gradient_sum.
-   */
-  double *gradient_sum;
-
-  /**
-   * The gradient buffer of one example, one value per parameter; NULL until
-   * `training_start()`.
-   *
-   * @var double *gradient.
-   */
-  double *gradient;
-
-  /**
-   * A copy of the parameters of the best epoch so far, one value per
-   * parameter; NULL until `training_start()`.
-   *
-   * @var double *best_parameters.
-   */
-  double *best_parameters;
-
-  /**
-   * The group's AdamW state; NULL until `training_start()`.
-   *
-   * @var struct adamw_state *state.
-   */
-  struct adamw_state *state;
-
-  /**
-   * 1 when a gradient was added for this group in the current batch.
-   *
-   * @var int has_gradient.
-   */
-  int has_gradient;
-
-  /**
-   * 1 when `training_gradient()` made the buffer fresh and the next
-   * `training_add_gradients()` may consume it.
-   *
-   * @var int gradient_ready.
-   */
-  int gradient_ready;
-
-  /**
-   * 1 when the sum holds the gradient of the last step: from the step to the
-   * first gradient of the next batch.
-   *
-   * @var int has_step_gradient.
-   */
-  int has_step_gradient;
-};
 
 /**
  * The training: its settings and its groups, in the order they were added.
@@ -173,20 +91,6 @@ struct training {
 };
 
 /**
- * Set every value of an array to zero.
- *
- * @param double *values
- *   The array to clear.
- * @param int count
- *   How many values it holds.
- */
-static void training_zero_array(double *values, int count) {
-  for (int i = 0; i < count; i++) {
-    values[i] = 0.0;
-  }
-}
-
-/**
  * Log a refusal. The text says which reason it was. The logger stays
  * silent until a program adds a destination, so a program that never
  * asks for messages sees nothing.
@@ -199,7 +103,7 @@ static void training_log_refusal(const char *reason) {
 }
 
 /**
- * Log a refusal and return 1, the value every refusal gives.
+ * Log a refusal and give the status that every refused call returns.
  *
  * @param const char *reason
  *   One short text for the reason.
@@ -213,26 +117,385 @@ static int training_refuse(const char *reason) {
 }
 
 /**
- * Free the workspace of one group and set its pointers to NULL.
+ * Log a refusal and give the answer "no" of a function that answers yes or no.
  *
- * Safe for a group that has no workspace yet: the memory library frees NULL
- * as nothing, and `adamw_state_destroy()` is NULL-safe.
+ * @param const char *reason
+ *   One short text for the reason.
  *
- * @param struct training_group *group
- *   The group whose workspace is freed.
+ * @return int
+ *   Always 0.
  */
-static void training_free_group_workspace(struct training_group *group) {
-  // Free the children first, then set the pointers to NULL.
-  allocator_free(group->gradient_sum);
-  group->gradient_sum = NULL;
-  allocator_free(group->gradient);
-  group->gradient = NULL;
-  allocator_free(group->best_parameters);
-  group->best_parameters = NULL;
-  adamw_state_destroy(group->state);
-  group->state = NULL;
-  group->has_gradient = 0;
-  group->gradient_ready = 0;
+static int training_answer_no(const char *reason) {
+  training_log_refusal(reason);
+  return 0;
+}
+
+/**
+ * Tell whether a value is finite and above 0. A comparison alone would let
+ * infinity through.
+ *
+ * @param double value
+ *   The value.
+ *
+ * @return int
+ *   1 when it is, otherwise 0.
+ */
+static int is_finite_positive(double value) {
+  return isfinite(value) && value > 0.0;
+}
+
+/**
+ * Tell whether a value is finite, and 0 or above. A comparison alone would
+ * let infinity through.
+ *
+ * @param double value
+ *   The value.
+ *
+ * @return int
+ *   1 when it is, otherwise 0.
+ */
+static int is_finite_non_negative(double value) {
+  return isfinite(value) && value >= 0.0;
+}
+
+/**
+ * Tell whether a training can be created with these settings, and log why not.
+ *
+ * @param const struct training_settings *settings
+ *   The settings; NULL is refused.
+ *
+ * @return int
+ *   1 when they are valid, otherwise 0.
+ */
+static int training_settings_are_valid(const struct training_settings *settings) {
+  if (settings == NULL) {
+    return training_answer_no("no settings");
+  }
+  if (!is_finite_positive(settings->learning_rate)) {
+    return training_answer_no("learning rate is not finite or not positive");
+  }
+  if (!is_finite_non_negative(settings->weight_decay)) {
+    return training_answer_no("weight decay is not finite or negative");
+  }
+  if (settings->patience < 1) {
+    return training_answer_no("patience below 1");
+  }
+  if (settings->max_epochs < 1) {
+    return training_answer_no("max epochs below 1");
+  }
+  return 1;
+}
+
+/**
+ * Set the first state of a training: no groups, not started, no epoch counted.
+ *
+ * @param struct training *training
+ *   The training.
+ * @param const struct training_settings *settings
+ *   The settings to copy, valid.
+ */
+static void training_initialize(struct training *training, const struct training_settings *settings) {
+  training->settings = *settings;
+  training->groups = NULL;
+  training->group_count = 0;
+  training->group_capacity = 0;
+  training->is_started = 0;
+  training->epoch_count = 0;
+  training->epochs_since_best = 0;
+  training->best_loss = INFINITY;
+  training->has_best = 0;
+  training->is_finished = 0;
+}
+
+/**
+ * Allocate a training in its first state.
+ *
+ * @param const struct training_settings *settings
+ *   The settings, valid.
+ *
+ * @return struct training*
+ *   The training, or NULL when the memory is missing, which is logged.
+ */
+static struct training *training_create_initialized(const struct training_settings *settings) {
+  struct training *training = allocator_allocate(1, sizeof(*training));
+  if (training == NULL) {
+    training_log_refusal("no memory");
+    return NULL;
+  }
+  training_initialize(training, settings);
+  return training;
+}
+
+/** {@inheritdoc} */
+struct training *training_create(const struct training_settings *settings) {
+  if (!training_settings_are_valid(settings)) {
+    return NULL;
+  }
+  return training_create_initialized(settings);
+}
+
+/**
+ * Free the workspace of every group. The groups stay in the list.
+ *
+ * @param struct training *training
+ *   The training.
+ */
+static void training_free_workspaces(struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    training_free_group_workspace(&training->groups[i]);
+  }
+}
+
+/** {@inheritdoc} */
+void training_destroy(struct training *training) {
+  if (training == NULL) {
+    return;
+  }
+  training_free_workspaces(training);
+  allocator_free(training->groups);
+  allocator_free(training);
+}
+
+/**
+ * Tell whether three values describe a group, and log why not.
+ *
+ * @param const double *parameters
+ *   The group's parameters.
+ * @param int parameter_count
+ *   The number of parameter values in the group.
+ * @param int use_weight_decay
+ *   The decay flag of the group.
+ *
+ * @return int
+ *   1 when they do, otherwise 0.
+ */
+static int training_group_is_valid(const double *parameters, int parameter_count, int use_weight_decay) {
+  if (parameters == NULL) {
+    return training_answer_no("no parameters");
+  }
+  if (parameter_count <= 0) {
+    return training_answer_no("parameter count below 1");
+  }
+  if (use_weight_decay != 0 && use_weight_decay != 1) {
+    return training_answer_no("use_weight_decay is neither 0 nor 1");
+  }
+  return 1;
+}
+
+/**
+ * Tell whether a group with these parameters was added before.
+ *
+ * @param const struct training *training
+ *   The training.
+ * @param const double *parameters
+ *   The parameters to look for.
+ *
+ * @return int
+ *   1 when there is one, otherwise 0.
+ */
+static int training_has_group_with(const struct training *training, const double *parameters) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    if (training->groups[i].parameters == parameters) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Tell whether an int still holds the number of all parameters when a group
+ * joins.
+ *
+ * @param const struct training *training
+ *   The training.
+ * @param int parameter_count
+ *   The number of parameter values in the new group, at least 1.
+ *
+ * @return int
+ *   1 when it does, otherwise 0.
+ */
+static int training_total_fits_an_int(const struct training *training, int parameter_count) {
+  int remaining_count = INT_MAX - training_count_parameters(training);
+  return parameter_count <= remaining_count;
+}
+
+/**
+ * Tell whether `training_add()` may add this group, and log why not.
+ *
+ * @param const struct training *training
+ *   The training; NULL is refused.
+ * @param const double *parameters
+ *   The group's parameters.
+ * @param int parameter_count
+ *   The number of parameter values in the group.
+ * @param int use_weight_decay
+ *   The decay flag of the group.
+ *
+ * @return int
+ *   1 when it may, otherwise 0.
+ */
+static int training_add_is_allowed(const struct training *training, const double *parameters, int parameter_count, int use_weight_decay) {
+  if (training == NULL) {
+    return training_answer_no("no training");
+  }
+  if (!training_group_is_valid(parameters, parameter_count, use_weight_decay)) {
+    return 0;
+  }
+  if (training->is_started != 0) {
+    return training_answer_no("training already started");
+  }
+  if (training_has_group_with(training, parameters)) {
+    return training_answer_no("parameters added before");
+  }
+  if (!training_total_fits_an_int(training, parameter_count)) {
+    return training_answer_no("total would pass INT_MAX");
+  }
+  return 1;
+}
+
+/**
+ * Give the capacity that follows when the list of groups is full.
+ *
+ * Doubling cannot wrap: each group has at least one value and the total fits
+ * into an int, so the list cannot get that long.
+ *
+ * @param size_t capacity
+ *   The capacity now, 0 for a list without memory.
+ *
+ * @return size_t
+ *   The next capacity.
+ */
+static size_t training_next_capacity(size_t capacity) {
+  if (capacity == 0) {
+    return 1;
+  }
+  return capacity * 2;
+}
+
+/**
+ * Make sure that the list has room for one more group.
+ *
+ * @param struct training *training
+ *   The training.
+ *
+ * @return int
+ *   0 on success, 1 when the memory is missing, which is logged. The list stays
+ *   as it was then.
+ */
+static int training_make_room_for_group(struct training *training) {
+  if (training->group_count < training->group_capacity) {
+    return 0;
+  }
+  size_t new_capacity = training_next_capacity(training->group_capacity);
+  struct training_group *new_groups = allocator_resize(training->groups, new_capacity, sizeof(*new_groups));
+  if (new_groups == NULL) {
+    return training_refuse("no memory");
+  }
+  training->groups = new_groups;
+  training->group_capacity = new_capacity;
+  return 0;
+}
+
+/**
+ * Append a group to the list, which has room for it.
+ *
+ * @param struct training *training
+ *   The training.
+ * @param double *parameters
+ *   The group's parameters.
+ * @param int parameter_count
+ *   The number of parameter values in the group.
+ * @param int use_weight_decay
+ *   The decay flag of the group.
+ */
+static void training_append_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
+  struct training_group *new_group = &training->groups[training->group_count];
+  training_initialize_group(new_group, parameters, parameter_count, use_weight_decay);
+  training->group_count = training->group_count + 1;
+}
+
+/** {@inheritdoc} */
+int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
+  if (!training_add_is_allowed(training, parameters, parameter_count, use_weight_decay)) {
+    return 1;
+  }
+  if (training_make_room_for_group(training) != 0) {
+    return 1;
+  }
+  training_append_group(training, parameters, parameter_count, use_weight_decay);
+  return 0;
+}
+
+/**
+ * Tell whether `training_start()` may start this training, and log why not.
+ *
+ * @param const struct training *training
+ *   The training; NULL is refused.
+ *
+ * @return int
+ *   1 when it may, otherwise 0.
+ */
+static int training_start_is_allowed(const struct training *training) {
+  if (training == NULL) {
+    return training_answer_no("no training");
+  }
+  if (training->is_started != 0) {
+    return training_answer_no("training already started");
+  }
+  if (training->group_count == 0) {
+    return training_answer_no("no groups");
+  }
+  return 1;
+}
+
+/**
+ * Allocate the workspace of every group, or of none.
+ *
+ * @param struct training *training
+ *   The training.
+ *
+ * @return int
+ *   0 on success, 1 when the memory is missing. No group has a workspace then.
+ */
+static int training_allocate_workspaces(struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    if (training_allocate_group_workspace(&training->groups[i], &training->settings) != 0) {
+      training_free_workspaces(training);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/** {@inheritdoc} */
+int training_start(struct training *training) {
+  if (!training_start_is_allowed(training)) {
+    return 1;
+  }
+  if (training_allocate_workspaces(training) != 0) {
+    return training_refuse("no memory");
+  }
+  training->is_started = 1;
+  return 0;
+}
+
+/**
+ * Tell whether a training is started, and log why not.
+ *
+ * @param const struct training *training
+ *   The training; NULL is refused.
+ *
+ * @return int
+ *   1 when it is, otherwise 0.
+ */
+static int training_is_started(const struct training *training) {
+  if (training == NULL) {
+    return training_answer_no("no training");
+  }
+  if (training->is_started == 0) {
+    return training_answer_no("training not started");
+  }
+  return 1;
 }
 
 /**
@@ -257,6 +520,52 @@ static int training_group_index_is_valid(const struct training *training, int gr
 }
 
 /**
+ * Find one group of a started training, and log why there is none.
+ *
+ * @param const struct training *training
+ *   The training; NULL is refused.
+ * @param int group_index
+ *   The group, counted from 0.
+ *
+ * @return struct training_group*
+ *   The group, which stays the training's, or NULL when the training is not
+ *   started or the index is outside the list.
+ */
+static struct training_group *training_find_started_group(const struct training *training, int group_index) {
+  if (!training_is_started(training)) {
+    return NULL;
+  }
+  if (!training_group_index_is_valid(training, group_index)) {
+    training_log_refusal("group index out of range");
+    return NULL;
+  }
+  return &training->groups[group_index];
+}
+
+/** {@inheritdoc} */
+double *training_gradient(struct training *training, int group_index) {
+  struct training_group *group = training_find_started_group(training, group_index);
+  if (group == NULL) {
+    return NULL;
+  }
+  group->gradient_ready = 1;
+  return group->gradient;
+}
+
+/** {@inheritdoc} */
+int training_add_gradients(struct training *training, int group_index) {
+  struct training_group *group = training_find_started_group(training, group_index);
+  if (group == NULL) {
+    return 1;
+  }
+  if (group->gradient_ready == 0) {
+    return training_refuse("gradient not made fresh");
+  }
+  training_add_group_gradient(group);
+  return 0;
+}
+
+/**
  * Tell whether every group has a gradient in the current batch.
  *
  * @param const struct training *training
@@ -275,7 +584,7 @@ static int training_all_groups_have_gradient(const struct training *training) {
 }
 
 /**
- * Tell whether any group's gradient was made fresh and not added yet.
+ * Tell whether a group has a gradient that was made fresh and not added yet.
  *
  * @param const struct training *training
  *   The training.
@@ -283,7 +592,7 @@ static int training_all_groups_have_gradient(const struct training *training) {
  * @return int
  *   1 when a gradient is waiting, otherwise 0.
  */
-static int training_any_gradient_waiting(const struct training *training) {
+static int training_has_waiting_gradient(const struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
     if (training->groups[i].gradient_ready != 0) {
       return 1;
@@ -293,332 +602,53 @@ static int training_any_gradient_waiting(const struct training *training) {
 }
 
 /**
- * Allocate the workspace of one group: its sum, its gradient buffer, and its
- * AdamW state, all at their start values.
+ * Tell whether `training_step()` may step every group, and log why not.
  *
- * @param struct training *training
- *   The training, whose settings give the learning rate and the weight decay.
- * @param struct training_group *group
- *   The group to allocate for.
- *
- * @return int
- *   0 on success, 1 when the memory is missing. On a failure, what this call
- *   allocated is freed and the group's workspace pointers are NULL, and
- *   `training_start()` logs the refusal.
- */
-static int training_start_group(struct training *training, struct training_group *group) {
-  // Allocate the sum, the gradient buffer and the best-parameters copy. The
-  // first gradient of a batch sets the sum to zero. The copy is written on the
-  // first better epoch, and read only after one has been counted.
-  size_t value_count = (size_t)group->parameter_count;
-  group->gradient_sum = allocator_allocate(value_count, sizeof(double));
-  group->gradient = allocator_allocate(value_count, sizeof(double));
-  group->best_parameters = allocator_allocate(value_count, sizeof(double));
-  if (group->gradient_sum == NULL || group->gradient == NULL || group->best_parameters == NULL) {
-    training_free_group_workspace(group);
-    return 1;
-  }
-  training_zero_array(group->gradient, group->parameter_count);
-  training_zero_array(group->best_parameters, group->parameter_count);
-
-  // Allocate the AdamW state with the group's decay: the settings' value, or
-  // 0 for a group that does not take the weight decay.
-  double weight_decay = 0.0;
-  if (group->use_weight_decay == 1) {
-    weight_decay = training->settings.weight_decay;
-  }
-  group->state = adamw_state_create(group->parameter_count, training->settings.learning_rate, weight_decay);
-  if (group->state == NULL) {
-    training_free_group_workspace(group);
-    return 1;
-  }
-  return 0;
-}
-
-/** {@inheritdoc} */
-struct training *training_create(const struct training_settings *settings) {
-  // Validate the settings: a comparison lets "not a number" through, so
-  // isfinite() is asked first.
-  if (settings == NULL) {
-    training_log_refusal("no settings");
-    return NULL;
-  }
-  if (!isfinite(settings->learning_rate) || settings->learning_rate <= 0.0) {
-    training_log_refusal("learning rate is not finite or not positive");
-    return NULL;
-  }
-  if (!isfinite(settings->weight_decay) || settings->weight_decay < 0.0) {
-    training_log_refusal("weight decay is not finite or negative");
-    return NULL;
-  }
-  if (settings->patience < 1) {
-    training_log_refusal("patience below 1");
-    return NULL;
-  }
-  if (settings->max_epochs < 1) {
-    training_log_refusal("max epochs below 1");
-    return NULL;
-  }
-
-  // Allocate the training object.
-  struct training *training = allocator_allocate(1, sizeof(*training));
-  if (training == NULL) {
-    training_log_refusal("no memory");
-    return NULL;
-  }
-
-  // Init the training: copy the settings, and no groups yet.
-  training->settings = *settings;
-  training->groups = NULL;
-  training->group_count = 0;
-  training->group_capacity = 0;
-  training->is_started = 0;
-  training->epoch_count = 0;
-  training->epochs_since_best = 0;
-  training->best_loss = INFINITY;
-  training->has_best = 0;
-  training->is_finished = 0;
-  return training;
-}
-
-/** {@inheritdoc} */
-void training_destroy(struct training *training) {
-  // Nothing to free for a NULL pointer.
-  if (training == NULL) {
-    return;
-  }
-
-  // Free the workspace of each group, then the group array, then the struct.
-  for (size_t i = 0; i < training->group_count; i++) {
-    training_free_group_workspace(&training->groups[i]);
-  }
-  allocator_free(training->groups);
-  training->groups = NULL;
-  allocator_free(training);
-}
-
-/**
- * Validate the arguments of `training_add()`, logging the reason of a refusal.
- *
- * @param struct training *training
- *   The training.
- * @param double *parameters
- *   The group's parameters.
- * @param int parameter_count
- *   The number of parameter values in the group.
- * @param int use_weight_decay
- *   The decay flag of the group.
+ * @param const struct training *training
+ *   The training; NULL is refused.
+ * @param double divisor
+ *   What each sum is divided by.
  *
  * @return int
- *   0 when the arguments are valid, 1 when one is refused.
+ *   1 when it may, otherwise 0.
  */
-static int training_check_add_arguments(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
-  if (training == NULL) {
-    return training_refuse("no training");
+static int training_step_is_allowed(const struct training *training, double divisor) {
+  if (!training_is_started(training)) {
+    return 0;
   }
-  if (parameters == NULL) {
-    return training_refuse("no parameters");
+  if (!is_finite_positive(divisor)) {
+    return training_answer_no("divisor is not finite or not positive");
   }
-  if (parameter_count <= 0) {
-    return training_refuse("parameter count below 1");
+  if (!training_all_groups_have_gradient(training)) {
+    return training_answer_no("a group has no gradient");
   }
-  if (use_weight_decay != 0 && use_weight_decay != 1) {
-    return training_refuse("use_weight_decay is neither 0 nor 1");
+  if (training_has_waiting_gradient(training)) {
+    return training_answer_no("a gradient was made fresh and not added");
   }
-  if (training->is_started != 0) {
-    return training_refuse("training already started");
-  }
-  return 0;
-}
-
-/** {@inheritdoc} */
-int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
-  // Validate the arguments: pointers, count, decay flag, and the start.
-  if (training_check_add_arguments(training, parameters, parameter_count, use_weight_decay) != 0) {
-    return 1;
-  }
-
-  // Refuse the same parameters twice, and a total past INT_MAX.
-  size_t total = 0;
-  for (size_t i = 0; i < training->group_count; i++) {
-    if (training->groups[i].parameters == parameters) {
-      return training_refuse("parameters added before");
-    }
-    total = total + (size_t)training->groups[i].parameter_count;
-  }
-  if (total > (size_t)INT_MAX - (size_t)parameter_count) {
-    return training_refuse("total would pass INT_MAX");
-  }
-
-  // Grow the group array when it is full. The result goes into a new
-  // variable first, so a failed resize keeps the old array. Doubling the
-  // capacity cannot wrap: each group has at least one value and the total
-  // fits into an int, so the list cannot get that long.
-  if (training->group_count == training->group_capacity) {
-    size_t new_capacity = 1;
-    if (training->group_capacity != 0) {
-      new_capacity = training->group_capacity * 2;
-    }
-    struct training_group *new_groups = allocator_resize(training->groups, new_capacity, sizeof(*new_groups));
-    if (new_groups == NULL) {
-      return training_refuse("no memory");
-    }
-    training->groups = new_groups;
-    training->group_capacity = new_capacity;
-  }
-
-  // Append the descriptor, with no workspace yet.
-  struct training_group *group = &training->groups[training->group_count];
-  group->parameters = parameters;
-  group->parameter_count = parameter_count;
-  group->use_weight_decay = use_weight_decay;
-  group->gradient_sum = NULL;
-  group->gradient = NULL;
-  group->best_parameters = NULL;
-  group->state = NULL;
-  group->has_gradient = 0;
-  group->gradient_ready = 0;
-  group->has_step_gradient = 0;
-  training->group_count = training->group_count + 1;
-  return 0;
-}
-
-/** {@inheritdoc} */
-int training_start(struct training *training) {
-  // Validate: the training, the start, and at least one group.
-  if (training == NULL) {
-    return training_refuse("no training");
-  }
-  if (training->is_started != 0) {
-    return training_refuse("training already started");
-  }
-  if (training->group_count == 0) {
-    return training_refuse("no groups");
-  }
-
-  // Allocate the workspace of every group, in the order added.
-  for (size_t i = 0; i < training->group_count; i++) {
-    if (training_start_group(training, &training->groups[i]) != 0) {
-      // Free what this call allocated for the earlier groups; the groups
-      // stay, and the training is not started, so the call may be retried.
-      for (size_t j = 0; j < i; j++) {
-        training_free_group_workspace(&training->groups[j]);
-      }
-      return training_refuse("no memory");
-    }
-  }
-  training->is_started = 1;
-  return 0;
-}
-
-/** {@inheritdoc} */
-double *training_gradient(struct training *training, int group_index) {
-  // Validate the training, the start, and the index.
-  if (training == NULL) {
-    training_log_refusal("no training");
-    return NULL;
-  }
-  if (training->is_started == 0) {
-    training_log_refusal("training not started");
-    return NULL;
-  }
-  if (training_group_index_is_valid(training, group_index) == 0) {
-    training_log_refusal("group index out of range");
-    return NULL;
-  }
-
-  // Make the buffer fresh: the next add may consume it once.
-  struct training_group *group = &training->groups[group_index];
-  group->gradient_ready = 1;
-  return group->gradient;
-}
-
-/** {@inheritdoc} */
-int training_add_gradients(struct training *training, int group_index) {
-  // Validate the training, the start, the index, and a fresh gradient.
-  if (training == NULL) {
-    return training_refuse("no training");
-  }
-  if (training->is_started == 0) {
-    return training_refuse("training not started");
-  }
-  if (training_group_index_is_valid(training, group_index) == 0) {
-    return training_refuse("group index out of range");
-  }
-  struct training_group *group = &training->groups[group_index];
-  if (group->gradient_ready == 0) {
-    return training_refuse("gradient not made fresh");
-  }
-
-  // The first gradient of a batch finds the last step's in the sum.
-  if (group->has_gradient == 0) {
-    training_zero_array(group->gradient_sum, group->parameter_count);
-    group->has_step_gradient = 0;
-  }
-
-  // Add the gradient into the sum, in index order, and consume the buffer.
-  for (int i = 0; i < group->parameter_count; i++) {
-    group->gradient_sum[i] = group->gradient_sum[i] + group->gradient[i];
-  }
-  group->has_gradient = 1;
-  group->gradient_ready = 0;
-  return 0;
+  return 1;
 }
 
 /** {@inheritdoc} */
 int training_step(struct training *training, double divisor) {
-  // Validate everything before any group is stepped, so a refusal changes
-  // nothing.
-  if (training == NULL) {
-    return training_refuse("no training");
+  // Everything is checked before the first group steps, so a refusal here
+  // changes nothing.
+  if (!training_step_is_allowed(training, divisor)) {
+    return 1;
   }
-  if (training->is_started == 0) {
-    return training_refuse("training not started");
-  }
-  if (!isfinite(divisor) || divisor <= 0.0) {
-    return training_refuse("divisor is not finite or not positive");
-  }
-  if (training_all_groups_have_gradient(training) == 0) {
-    return training_refuse("a group has no gradient");
-  }
-  if (training_any_gradient_waiting(training) != 0) {
-    return training_refuse("a gradient was made fresh and not added");
-  }
-
-  // Step the groups in the order added: divide the sum, and take the AdamW
-  // step. Every gradient_ready flag is already 0: a fresh gradient would have
-  // been refused above.
   for (size_t i = 0; i < training->group_count; i++) {
-    struct training_group *group = &training->groups[i];
-    for (int j = 0; j < group->parameter_count; j++) {
-      group->gradient_sum[j] = group->gradient_sum[j] / divisor;
-    }
-    const int status = adamw_step(group->state, group->parameters, group->gradient_sum);
-    if (status != 0) {
+    if (training_step_group(&training->groups[i], divisor) != 0) {
       return training_refuse("adamw_step() refused");
     }
-    group->has_gradient = 0;
-    group->has_step_gradient = 1;
   }
   return 0;
 }
 
 /** {@inheritdoc} */
 const double *training_step_gradient(const struct training *training, int group_index) {
-  // Validate the training, the start, the index, and a step of the group.
-  if (training == NULL) {
-    training_log_refusal("no training");
+  const struct training_group *group = training_find_started_group(training, group_index);
+  if (group == NULL) {
     return NULL;
   }
-  if (training->is_started == 0) {
-    training_log_refusal("training not started");
-    return NULL;
-  }
-  if (training_group_index_is_valid(training, group_index) == 0) {
-    training_log_refusal("group index out of range");
-    return NULL;
-  }
-  const struct training_group *group = &training->groups[group_index];
   if (group->has_step_gradient == 0) {
     training_log_refusal("no step since the last gradient");
     return NULL;
@@ -627,119 +657,143 @@ const double *training_step_gradient(const struct training *training, int group_
 }
 
 /**
- * Tell whether no epoch is left: the maximum number of epochs has been
- * counted, or `patience` epochs since the best loss have been counted.
+ * Tell whether an epoch is left: fewer than `max_epochs` epochs have been
+ * counted, and fewer than `patience` epochs since the best loss.
  *
  * @param const struct training *training
  *   The training.
  *
  * @return int
- *   1 when no epoch is left, otherwise 0.
+ *   1 when an epoch is left, otherwise 0.
  */
-static int training_epoch_limit_reached(const struct training *training) {
+static int training_has_epoch_left(const struct training *training) {
   if (training->epoch_count >= training->settings.max_epochs) {
-    return 1;
+    return 0;
   }
   if (training->epochs_since_best >= training->settings.patience) {
-    return 1;
-  }
-  return 0;
-}
-
-/**
- * Copy one group's parameters from one array to another, bit for bit.
- *
- * @param struct training_group *group
- *   The group, whose parameter count sizes the copy.
- * @param const double *from
- *   The array to copy from, `parameter_count` values.
- * @param double *to
- *   The array to copy into, `parameter_count` values.
- */
-static void training_copy_group_parameters(struct training_group *group, const double *from, double *to) {
-  // Copy the whole array at once, so the bits come over unchanged.
-  size_t byte_count = (size_t)group->parameter_count * sizeof(double);
-  memcpy(to, from, byte_count);
-}
-
-/** {@inheritdoc} */
-int training_goes_on(const struct training *training) {
-  // A training that is not started, or is finished, does not go on.
-  if (training == NULL) {
-    return 0;
-  }
-  if (training->is_started == 0) {
-    return 0;
-  }
-  if (training->is_finished != 0) {
-    return 0;
-  }
-  if (training_epoch_limit_reached(training) != 0) {
     return 0;
   }
   return 1;
 }
 
 /** {@inheritdoc} */
-int training_add_epoch(struct training *training, double loss) {
-  // Validate the training, the start, the finish, and that an epoch is left.
+int training_goes_on(const struct training *training) {
   if (training == NULL) {
-    return training_refuse("no training");
+    return 0;
   }
   if (training->is_started == 0) {
-    return training_refuse("training not started");
+    return 0;
   }
   if (training->is_finished != 0) {
-    return training_refuse("training already finished");
+    return 0;
   }
-  if (training_epoch_limit_reached(training) != 0) {
+  return training_has_epoch_left(training);
+}
+
+/**
+ * Tell whether a training is started and not finished yet, and log why not.
+ *
+ * @param const struct training *training
+ *   The training; NULL is refused.
+ *
+ * @return int
+ *   1 when it is, otherwise 0.
+ */
+static int training_is_running(const struct training *training) {
+  if (!training_is_started(training)) {
+    return 0;
+  }
+  if (training->is_finished != 0) {
+    return training_answer_no("training already finished");
+  }
+  return 1;
+}
+
+/**
+ * Tell whether a loss is the best so far.
+ *
+ * An infinite loss and one that is not a number never are, and an equal loss is
+ * not better.
+ *
+ * @param const struct training *training
+ *   The training.
+ * @param double loss
+ *   The loss of the epoch.
+ *
+ * @return int
+ *   1 when it is, otherwise 0.
+ */
+static int training_loss_is_best(const struct training *training, double loss) {
+  return isfinite(loss) && loss < training->best_loss;
+}
+
+/**
+ * Keep a copy of every group's parameters as the best ones.
+ *
+ * @param struct training *training
+ *   The training, started.
+ */
+static void training_save_best_parameters(struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    training_save_group_parameters(&training->groups[i]);
+  }
+}
+
+/**
+ * Give every group the copy of its best parameters back.
+ *
+ * @param struct training *training
+ *   The training, with a best epoch.
+ */
+static void training_restore_best_parameters(struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    training_restore_group_parameters(&training->groups[i]);
+  }
+}
+
+/**
+ * Make the current epoch the best one.
+ *
+ * @param struct training *training
+ *   The training, started.
+ * @param double loss
+ *   The loss of the epoch.
+ */
+static void training_keep_best_epoch(struct training *training, double loss) {
+  training->best_loss = loss;
+  training->epochs_since_best = 0;
+  training->has_best = 1;
+  training_save_best_parameters(training);
+}
+
+/** {@inheritdoc} */
+int training_add_epoch(struct training *training, double loss) {
+  if (!training_is_running(training)) {
+    return 1;
+  }
+  if (!training_has_epoch_left(training)) {
     return training_refuse("no epochs left");
   }
 
-  // Count the epoch. The limit check above leaves room for both counts, so
-  // neither can pass its limit here.
+  // An epoch is left, so neither count can pass its limit here.
   training->epoch_count = training->epoch_count + 1;
-  if (isfinite(loss) != 0 && loss < training->best_loss) {
-    // A strictly better loss: snapshot every group's parameters, bit for
-    // bit, and reset the count of epochs since the best.
-    training->best_loss = loss;
-    training->epochs_since_best = 0;
-    training->has_best = 1;
-    for (size_t i = 0; i < training->group_count; i++) {
-      struct training_group *group = &training->groups[i];
-      training_copy_group_parameters(group, group->parameters, group->best_parameters);
-    }
-    return 0;
+  if (training_loss_is_best(training, loss)) {
+    training_keep_best_epoch(training, loss);
+  } else {
+    training->epochs_since_best = training->epochs_since_best + 1;
   }
-  // An equal, worse, not-a-number or infinite loss is not better: the
-  // finiteness test keeps not-a-number and both infinities out, and the
-  // best loss starts at +infinity, so an equal loss is out too; each one
-  // counts against the patience.
-  training->epochs_since_best = training->epochs_since_best + 1;
   return 0;
 }
 
 /** {@inheritdoc} */
 int training_finish(struct training *training) {
-  // Validate the training, the start, the finish, and that an epoch was best.
-  if (training == NULL) {
-    return training_refuse("no training");
-  }
-  if (training->is_started == 0) {
-    return training_refuse("training not started");
-  }
-  if (training->is_finished != 0) {
-    return training_refuse("training already finished");
+  if (!training_is_running(training)) {
+    return 1;
   }
   if (training->has_best == 0) {
     return training_refuse("no best epoch");
   }
-
-  // Restore every group's best parameters, bit for bit, then finish.
-  for (size_t i = 0; i < training->group_count; i++) {
-    struct training_group *group = &training->groups[i];
-    training_copy_group_parameters(group, group->best_parameters, group->parameters);
-  }
+  training_restore_best_parameters(training);
   training->is_finished = 1;
   return 0;
 }
