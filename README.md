@@ -83,9 +83,9 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [2.1.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v2.1.0) or later | gives the memory, and lets your program replace where it comes from |
+| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [3.0.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v3.0.0) or later | gives the memory, and lets your program replace where it comes from |
 | [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.0.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.0.0) or later | takes one AdamW step on each group |
-| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.0.0](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.0.0) or later | logs why a call was refused, through the message interface |
+| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.0.1](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.0.1) or later | logs why a call was refused, through the message interface |
 
 The tests also need libtest and libprng.
 

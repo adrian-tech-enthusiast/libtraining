@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <test.h>
 #include "../include/training.h"
+#include "case_name.h"
 #include "refusal_log.h"
 #include "training_fixture.h"
 #include "training_order_unit_tests.h"
@@ -177,15 +178,16 @@ static int check_failed_step_row(const struct failed_step_row *row) {
   status += training_add_epoch(fixture.training, 1.0);
   const struct fixture_values best = fixture.parameters;
   status += fixture_step(&fixture, &fixture_gradients);
-  int failures = unit_test_report("training_step()", status == 0, "it takes two good steps");
+  int failures = unit_test_report("training_step() takes the two good steps before", status == 0, row->name);
 
   status = row->take_step(&fixture);
-  failures += unit_test_report("training_step() refuses", status == 1, row->name);
+  failures += unit_test_report("training_step() fails", status == 1, row->name);
   refusal_log_clear();
   failures += check_is_not_running(fixture.training, "training ended by a failed step", row->name);
   status = training_finish_with_best(fixture.training);
   failures += unit_test_report("training_finish_with_best() accepts", status == 0, row->name);
-  failures += fixture_check_parameters("the best parameters come back after a failed step", &fixture, &best);
+  struct case_name best_name = case_name_with_part("the best parameters come back", row->name);
+  failures += fixture_check_parameters(best_name.text, &fixture, &best);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -225,7 +227,7 @@ static int check_failed_step_without_best(void) {
   const struct fixture_values left = fixture.parameters;
   status = training_finish_with_best(fixture.training);
   failures += check_refusal("training_finish_with_best() refuses", status == 1, "no best epoch", "a finish without a best epoch");
-  failures += fixture_check_parameters("the refused finish changes no parameter", &fixture, &left);
+  failures += fixture_check_parameters("the refused finish without a best epoch changes no parameter", &fixture, &left);
   failures += check_is_not_running(fixture.training, "training ended by a failed step", "after both");
   fixture_destroy(&fixture);
   return failures;
@@ -334,7 +336,8 @@ static int check_wrong_epoch_row(const struct wrong_epoch_row *row) {
   failures += unit_test_report("training_add_epoch() refuses each time", refused_epochs == wrong_epochs, row->name);
   status += training_finish_with_best(fixture.training);
   failures += unit_test_report("training_finish_with_best() accepts", status == 0, row->name);
-  failures += fixture_check_parameters("the best parameters come back after the loop", &fixture, &best);
+  struct case_name best_name = case_name_with_part("the best parameters come back after the loop", row->name);
+  failures += fixture_check_parameters(best_name.text, &fixture, &best);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -465,7 +468,7 @@ static int check_last_epoch_row(const struct last_epoch_row *row) {
   int refusal = training_add_epoch(fixture.training, 1.0);
   int failures = check_refusal("training_add_epoch() refuses", refusal == 1, "a gradient was added and not stepped", row->name);
   status += training_step(fixture.training, 1.0);
-  failures += unit_test_report("training_step()", status == 0, "it completes the batch");
+  failures += unit_test_report("training_step() completes the batch", status == 0, row->name);
   refusal = training_add_epoch(fixture.training, 1.0);
   failures += check_refusal("training_add_epoch() refuses again", refusal == 1, "no epochs left", row->name);
   refusal = training_finish_with_best(fixture.training);
@@ -501,6 +504,6 @@ int run_training_order_unit_tests(void) {
   failures += check_loops_with_wrong_epochs();
   failures += check_epoch_in_a_batch();
   failures += check_last_epoch_in_a_batch();
-  failures += check_silence("nothing else was logged");
+  failures += check_silence("nothing else was logged by the calls in a wrong order");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

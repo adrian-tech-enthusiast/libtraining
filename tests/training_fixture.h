@@ -197,7 +197,7 @@ int fixture_step(struct training_fixture *fixture, const struct fixture_values *
  * Check that every group has exactly these parameters, bit for bit.
  *
  * @param const char *name
- *   What has just happened, for the pass or fail line.
+ *   What has just happened, for the pass or fail lines: each group has one.
  * @param const struct training_fixture *fixture
  *   The fixture.
  * @param const struct fixture_values *expected
