@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 #include <adamw.h>
@@ -66,6 +67,28 @@ static void training_copy_array(double *destination, const double *values, int c
 }
 
 /**
+ * Tell whether a pointer is the address of one of an array's values.
+ *
+ * @param const double *values
+ *   The array.
+ * @param int count
+ *   How many values it holds.
+ * @param const double *address
+ *   The pointer.
+ *
+ * @return int
+ *   1 when it is, otherwise 0.
+ */
+static int training_array_holds_address(const double *values, int count, const double *address) {
+  for (int i = 0; i < count; i++) {
+    if (&values[i] == address) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/**
  * Allocate an array of zeros.
  *
  * @param int count
@@ -85,7 +108,7 @@ static double *training_allocate_zeros(int count) {
 }
 
 /** {@inheritdoc} */
-void training_initialize_group(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
+void training_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
   group->parameters = parameters;
   group->parameter_count = parameter_count;
   group->use_weight_decay = use_weight_decay;
@@ -94,8 +117,18 @@ void training_initialize_group(struct training_group *group, double *parameters,
   group->best_parameters = NULL;
   group->state = NULL;
   group->has_gradient = 0;
-  group->gradient_ready = 0;
+  group->has_waiting_gradient = 0;
   group->has_step_gradient = 0;
+}
+
+/** {@inheritdoc} */
+int training_group_overlaps(const struct training_group *group, const double *parameters, int parameter_count) {
+  // Two arrays overlap when the start of one is a value of the other. C defines
+  // == for any two pointers, but < only inside one array.
+  if (training_array_holds_address(group->parameters, group->parameter_count, parameters)) {
+    return 1;
+  }
+  return training_array_holds_address(parameters, parameter_count, group->parameters);
 }
 
 /**
@@ -108,7 +141,7 @@ void training_initialize_group(struct training_group *group, double *parameters,
  *   0 on success, 1 when the memory is missing. The arrays that were allocated
  *   stay with the group then.
  */
-static int training_allocate_group_arrays(struct training_group *group) {
+static int training_group_allocate_arrays(struct training_group *group) {
   group->gradient_sum = training_allocate_zeros(group->parameter_count);
   group->gradient = training_allocate_zeros(group->parameter_count);
   group->best_parameters = training_allocate_zeros(group->parameter_count);
@@ -131,7 +164,7 @@ static int training_allocate_group_arrays(struct training_group *group) {
  *   The state, which `adamw_state_destroy()` frees, or NULL when the memory is
  *   missing.
  */
-static struct adamw_state *training_create_group_state(const struct training_group *group, const struct training_settings *settings) {
+static struct adamw_state *training_group_create_state(const struct training_group *group, const struct training_settings *settings) {
   double weight_decay = 0.0;
   if (group->use_weight_decay != 0) {
     weight_decay = settings->weight_decay;
@@ -140,11 +173,11 @@ static struct adamw_state *training_create_group_state(const struct training_gro
 }
 
 /** {@inheritdoc} */
-int training_allocate_group_workspace(struct training_group *group, const struct training_settings *settings) {
-  if (training_allocate_group_arrays(group) != 0) {
+int training_group_allocate_workspace(struct training_group *group, const struct training_settings *settings) {
+  if (training_group_allocate_arrays(group) != 0) {
     return 1;
   }
-  group->state = training_create_group_state(group, settings);
+  group->state = training_group_create_state(group, settings);
   if (group->state == NULL) {
     return 1;
   }
@@ -152,7 +185,7 @@ int training_allocate_group_workspace(struct training_group *group, const struct
 }
 
 /** {@inheritdoc} */
-void training_free_group_workspace(struct training_group *group) {
+void training_group_free_workspace(struct training_group *group) {
   allocator_free(group->gradient_sum);
   group->gradient_sum = NULL;
   allocator_free(group->gradient);
@@ -170,23 +203,34 @@ void training_free_group_workspace(struct training_group *group) {
  * @param struct training_group *group
  *   The group.
  */
-static void training_begin_group_batch(struct training_group *group) {
+static void training_group_begin_batch(struct training_group *group) {
   training_zero_array(group->gradient_sum, group->parameter_count);
   group->has_step_gradient = 0;
 }
 
 /** {@inheritdoc} */
-void training_add_group_gradient(struct training_group *group) {
+void training_group_add_gradient(struct training_group *group) {
   if (group->has_gradient == 0) {
-    training_begin_group_batch(group);
+    training_group_begin_batch(group);
   }
   training_add_array(group->gradient_sum, group->gradient, group->parameter_count);
   group->has_gradient = 1;
-  group->gradient_ready = 0;
+  group->has_waiting_gradient = 0;
 }
 
 /** {@inheritdoc} */
-int training_step_group(struct training_group *group, double divisor) {
+int training_group_mean_is_finite(const struct training_group *group, double divisor) {
+  for (int i = 0; i < group->parameter_count; i++) {
+    double mean = group->gradient_sum[i] / divisor;
+    if (!isfinite(mean)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/** {@inheritdoc} */
+int training_group_step(struct training_group *group, double divisor) {
   training_divide_array(group->gradient_sum, group->parameter_count, divisor);
   if (adamw_step(group->state, group->parameters, group->gradient_sum) != 0) {
     return 1;
@@ -197,11 +241,11 @@ int training_step_group(struct training_group *group, double divisor) {
 }
 
 /** {@inheritdoc} */
-void training_save_group_parameters(struct training_group *group) {
+void training_group_save_parameters(struct training_group *group) {
   training_copy_array(group->best_parameters, group->parameters, group->parameter_count);
 }
 
 /** {@inheritdoc} */
-void training_restore_group_parameters(struct training_group *group) {
+void training_group_restore_parameters(struct training_group *group) {
   training_copy_array(group->parameters, group->best_parameters, group->parameter_count);
 }

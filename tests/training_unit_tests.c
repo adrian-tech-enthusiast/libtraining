@@ -1,3 +1,4 @@
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -127,6 +128,30 @@ static void fill_with_sentinel(double *values, int count) {
 }
 
 /**
+ * Save both groups' parameters, filling the saved arrays with the sentinel
+ * first so a copy that misses a value shows instead of passing by luck.
+ *
+ * @param double *first_parameters
+ *   The first group's parameters.
+ * @param double *first_saved
+ *   Where the first group's parameters are saved.
+ * @param double *second_parameters
+ *   The second group's parameters.
+ * @param double *second_saved
+ *   Where the second group's parameters are saved.
+ */
+static void save_epoch_parameters(double *first_parameters, double *first_saved, double *second_parameters, double *second_saved) {
+  fill_with_sentinel(first_saved, 2);
+  fill_with_sentinel(second_saved, 3);
+  for (int i = 0; i < 2; i++) {
+    first_saved[i] = first_parameters[i];
+  }
+  for (int i = 0; i < 3; i++) {
+    second_saved[i] = second_parameters[i];
+  }
+}
+
+/**
  * Set every value of an array to zero.
  *
  * @param double *values
@@ -200,7 +225,7 @@ static void reference_step_group(struct reference_group *group, double learning_
  *   0 on success, 1 when the buffer is NULL or the add is refused.
  */
 static int write_gradient(struct training *training, int group_index, const double *values, int count) {
-  double *gradient = training_gradient(training, group_index);
+  double *gradient = training_begin_gradient(training, group_index);
   if (gradient == NULL) {
     return 1;
   }
@@ -208,7 +233,7 @@ static int write_gradient(struct training *training, int group_index, const doub
   for (int i = 0; i < count; i++) {
     gradient[i] = values[i];
   }
-  return training_add_gradients(training, group_index);
+  return training_add_gradient(training, group_index);
 }
 
 /**
@@ -379,6 +404,8 @@ static int check_create_validation(void) {
     {"a weight decay that is not a number", TRAINING_TEST_LEARNING_RATE, NAN},
     {"an infinite learning rate", INFINITY, TRAINING_TEST_WEIGHT_DECAY},
     {"an infinite weight decay", TRAINING_TEST_LEARNING_RATE, INFINITY},
+    {"a learning rate times a weight decay a little above 1", 0.5, 2.0000000000000004},
+    {"a learning rate times a weight decay that is infinite", DBL_MAX, 2.0},
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     const struct training_settings settings = {.learning_rate = rows[i].learning_rate, .weight_decay = rows[i].weight_decay, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
@@ -414,7 +441,22 @@ static int check_create_validation(void) {
 }
 
 /**
- * Checks the refusals of `training_add()` and the order after a start.
+ * Checks that `training_create()` accepts a learning rate times a weight decay of
+ * exactly 1, the largest product that doesn't turn a parameter's sign.
+ *
+ * @return int
+ *   Returns EXIT_SUCCESS if the check passes, otherwise EXIT_FAILURE.
+ */
+static int check_create_full_decay(void) {
+  const struct training_settings settings = {.learning_rate = 0.5, .weight_decay = 2.0, .patience = TRAINING_TEST_PATIENCE, .max_epochs = TRAINING_TEST_MAX_EPOCHS};
+  struct training *training = training_create(&settings);
+  const int is_accepted = (training != NULL);
+  training_destroy(training);
+  return unit_test_report("training_create()", is_accepted, "it accepts a learning rate times a weight decay of exactly 1");
+}
+
+/**
+ * Checks the refusals of `training_add_group()` and the order after a start.
  *
  * @return int
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
@@ -427,29 +469,29 @@ static int check_add_validation(void) {
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0};
   int failures = 0;
-  int status = training_add(NULL, first_parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses no training");
-  status = training_add(training, NULL, 2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses no parameters");
-  status = training_add(training, first_parameters, 0, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a count of 0");
-  status = training_add(training, first_parameters, -2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a negative count");
-  status = training_add(training, first_parameters, 2, 2);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a decay flag of 2");
-  status = training_add(training, first_parameters, 2, -1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a decay flag of -1");
-  status = training_add(training, first_parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts a first group");
-  status = training_add(training, first_parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses the same parameters twice");
-  status = training_add(training, second_parameters, 1, 0);
-  failures += unit_test_report("training_add()", status == 0, "it accepts a second group");
+  int status = training_add_group(NULL, first_parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses no training");
+  status = training_add_group(training, NULL, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses no parameters");
+  status = training_add_group(training, first_parameters, 0, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a count of 0");
+  status = training_add_group(training, first_parameters, -2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a negative count");
+  status = training_add_group(training, first_parameters, 2, 2);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a decay flag of 2");
+  status = training_add_group(training, first_parameters, 2, -1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a decay flag of -1");
+  status = training_add_group(training, first_parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts a first group");
+  status = training_add_group(training, first_parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses the same parameters twice");
+  status = training_add_group(training, second_parameters, 1, 0);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts a second group");
   status = training_start(training);
   failures += unit_test_report("training_start()", status == 0, "it starts with two groups");
   double late_parameters[] = {4.0};
-  status = training_add(training, late_parameters, 1, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a group after the start");
+  status = training_add_group(training, late_parameters, 1, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a group after the start");
   training_destroy(training);
   if (failures > 0) {
     return EXIT_FAILURE;
@@ -460,7 +502,7 @@ static int check_add_validation(void) {
 /**
  * Checks that a total past `INT_MAX` is refused.
  *
- * `training_add()` only stores the descriptor, so a group of `INT_MAX`
+ * `training_add_group()` only stores the descriptor, so a group of `INT_MAX`
  * values needs no such array: the check works out the total only.
  *
  * @return int
@@ -473,10 +515,10 @@ static int check_add_total_overflow(void) {
   }
   double parameters[] = {1.0};
   double other_parameters[] = {2.0};
-  int status = training_add(training, parameters, INT_MAX, 1);
-  int failures = unit_test_report("training_add()", status == 0, "it accepts a group of INT_MAX values");
-  status = training_add(training, other_parameters, 1, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a total past INT_MAX");
+  int status = training_add_group(training, parameters, INT_MAX, 1);
+  int failures = unit_test_report("training_add_group()", status == 0, "it accepts a group of INT_MAX values");
+  status = training_add_group(training, other_parameters, 1, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a total past INT_MAX");
   const int total = training_count_parameters(training);
   failures += unit_test_value("training_count_parameters()", (double)total, (double)INT_MAX, 0.0);
   training_destroy(training);
@@ -505,11 +547,11 @@ static int check_count_parameters(void) {
   double second_parameters[] = {3.0, -1.0, 0.5};
   double third_parameters[] = {4.0};
   double fourth_parameters[] = {5.0, -3.0};
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 3, 0);
-  status += training_add(training, third_parameters, 1, 1);
-  status += training_add(training, fourth_parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts four groups");
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 3, 0);
+  status += training_add_group(training, third_parameters, 1, 1);
+  status += training_add_group(training, fourth_parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts four groups");
   parameter_count = training_count_parameters(training);
   failures += unit_test_value("training_count_parameters()", (double)parameter_count, 8.0, 0.0);
   status = training_start(training);
@@ -539,8 +581,8 @@ static int check_start_validation(void) {
   training_start_result = training_start(training);
   failures += unit_test_report("training_start()", training_start_result == 1, "it refuses a training with no groups");
   double parameters[] = {1.0};
-  const int status = training_add(training, parameters, 1, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts one group");
+  const int status = training_add_group(training, parameters, 1, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts one group");
   training_start_result = training_start(training);
   failures += unit_test_report("training_start()", training_start_result == 0, "it starts with one group");
   training_start_result = training_start(training);
@@ -564,20 +606,20 @@ static int check_before_start(void) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
   double parameters[] = {1.0, -2.0};
-  const int status = training_add(training, parameters, 2, 1);
+  const int status = training_add_group(training, parameters, 2, 1);
   if (status != 0) {
     training_destroy(training);
-    return unit_test_report("training_add()", 0, "it accepts one group");
+    return unit_test_report("training_add_group()", 0, "it accepts one group");
   }
   int failures = 0;
-  double *gradient_buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it gives no buffer before the start");
-  gradient_buffer = training_gradient(NULL, 0);
-  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it gives no buffer for no training");
-  int training_add_gradients_result = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient before the start");
-  training_add_gradients_result = training_add_gradients(NULL, 0);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient for no training");
+  double *gradient_buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", gradient_buffer == NULL, "it gives no buffer before the start");
+  gradient_buffer = training_begin_gradient(NULL, 0);
+  failures += unit_test_report("training_begin_gradient()", gradient_buffer == NULL, "it gives no buffer for no training");
+  int training_add_gradient_result = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 1, "it refuses a gradient before the start");
+  training_add_gradient_result = training_add_gradient(NULL, 0);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 1, "it refuses a gradient for no training");
   int training_step_result = training_step(training, 1.0);
   failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step before the start");
   training_destroy(training);
@@ -588,7 +630,7 @@ static int check_before_start(void) {
 }
 
 /**
- * Checks the indexes of `training_gradient()` after the start.
+ * Checks the indexes of `training_begin_gradient()` after the start.
  *
  * @return int
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
@@ -600,25 +642,25 @@ static int check_gradient_index(void) {
   }
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0};
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 1, 0);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 1, 0);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
     return unit_test_report("training_start()", 0, "it accepts two groups");
   }
   int failures = 0;
-  double *gradient_buffer = training_gradient(training, -1);
-  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it refuses a negative index");
-  gradient_buffer = training_gradient(training, 2);
-  failures += unit_test_report("training_gradient()", gradient_buffer == NULL, "it refuses an index past the list");
-  double *first_buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", first_buffer != NULL, "it gives the first group's buffer");
-  double *second_buffer = training_gradient(training, 1);
-  failures += unit_test_report("training_gradient()", second_buffer != NULL, "it gives the second group's buffer");
-  failures += unit_test_report("training_gradient()", first_buffer != second_buffer, "each group has its own buffer");
-  double *again_buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", again_buffer == first_buffer, "the same group gives the same buffer");
+  double *gradient_buffer = training_begin_gradient(training, -1);
+  failures += unit_test_report("training_begin_gradient()", gradient_buffer == NULL, "it refuses a negative index");
+  gradient_buffer = training_begin_gradient(training, 2);
+  failures += unit_test_report("training_begin_gradient()", gradient_buffer == NULL, "it refuses an index past the list");
+  double *first_buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", first_buffer != NULL, "it gives the first group's buffer");
+  double *second_buffer = training_begin_gradient(training, 1);
+  failures += unit_test_report("training_begin_gradient()", second_buffer != NULL, "it gives the second group's buffer");
+  failures += unit_test_report("training_begin_gradient()", first_buffer != second_buffer, "each group has its own buffer");
+  double *again_buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", again_buffer == first_buffer, "the same group gives the same buffer");
   training_destroy(training);
   if (failures > 0) {
     return EXIT_FAILURE;
@@ -627,7 +669,7 @@ static int check_gradient_index(void) {
 }
 
 /**
- * Checks that one gradient can be added only once, until it is made fresh.
+ * Checks that one gradient can be added only once, until it is begun again.
  *
  * @return int
  *   Returns EXIT_SUCCESS if every check passes, otherwise EXIT_FAILURE.
@@ -638,32 +680,32 @@ static int check_gradient_single_use(void) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
   double parameters[] = {1.0, -2.0};
-  int status = training_add(training, parameters, 2, 1);
+  int status = training_add_group(training, parameters, 2, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
     return unit_test_report("training_start()", 0, "it accepts one group");
   }
   int failures = 0;
-  int training_add_gradients_result = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a gradient that was not made fresh");
-  training_add_gradients_result = training_add_gradients(training, -1);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses a negative index");
-  training_add_gradients_result = training_add_gradients(training, 1);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses an index past the list");
+  int training_add_gradient_result = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 1, "it refuses a gradient that was not begun");
+  training_add_gradient_result = training_add_gradient(training, -1);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 1, "it refuses a negative index");
+  training_add_gradient_result = training_add_gradient(training, 1);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 1, "it refuses an index past the list");
   const double gradient[] = {0.5, -0.25};
   status = write_gradient(training, 0, gradient, 2);
-  failures += unit_test_report("training_add_gradients()", status == 0, "it adds a fresh gradient");
-  training_add_gradients_result = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 1, "it refuses the same gradient twice");
-  double *buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", buffer != NULL, "it makes the gradient fresh again");
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds a begun gradient");
+  training_add_gradient_result = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 1, "it refuses the same gradient twice");
+  double *buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", buffer != NULL, "it begins the gradient again");
   if (buffer != NULL) {
     buffer[0] = 0.5;
     buffer[1] = -0.25;
   }
-  training_add_gradients_result = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 0, "it adds the fresh gradient");
+  training_add_gradient_result = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 0, "it adds the gradient begun again");
   int training_step_result = training_step(training, 1.0);
   failures += unit_test_report("training_step()", training_step_result == 0, "it steps after a gradient");
   training_step_result = training_step(training, 1.0);
@@ -690,8 +732,8 @@ static int check_step_without_gradient(void) {
   double second_parameters[] = {3.0, -1.0, 0.5};
   const double first_original[] = {1.0, -2.0};
   const double second_original[] = {3.0, -1.0, 0.5};
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 3, 0);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 3, 0);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -704,13 +746,13 @@ static int check_step_without_gradient(void) {
   failures += unit_test_identical("training_step()", second_parameters, second_original, 3);
   const double first_gradient[] = {0.5, -0.25};
   status = write_gradient(training, 0, first_gradient, 2);
-  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the first group's gradient");
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the first group's gradient");
   training_step_result = training_step(training, 1.0);
   failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step while a group has no gradient");
   failures += unit_test_identical("training_step()", first_parameters, first_original, 2);
   const double second_gradient[] = {0.25, -1.0, 0.75};
   status = write_gradient(training, 1, second_gradient, 3);
-  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the second group's gradient");
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the second group's gradient");
   training_step_result = training_step(training, 1.0);
   failures += unit_test_report("training_step()", training_step_result == 0, "it steps once every group has a gradient");
   training_destroy(training);
@@ -742,7 +784,7 @@ static int check_step_with_unadded_gradient(void) {
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
-  int status = training_add(training, parameters, 2, 1);
+  int status = training_add_group(training, parameters, 2, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -751,9 +793,9 @@ static int check_step_with_unadded_gradient(void) {
   const double first_gradient[] = {0.5, -0.25};
   const double second_gradient[] = {-1.0, 0.75};
   status = write_gradient(training, 0, first_gradient, 2);
-  int failures = unit_test_report("training_add_gradients()", status == 0, "it adds the first example");
-  double *buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", buffer != NULL, "it gives the buffer for the second example");
+  int failures = unit_test_report("training_add_gradient()", status == 0, "it adds the first example");
+  double *buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", buffer != NULL, "it gives the buffer for the second example");
   if (buffer != NULL) {
     buffer[0] = second_gradient[0];
     buffer[1] = second_gradient[1];
@@ -761,8 +803,8 @@ static int check_step_with_unadded_gradient(void) {
   int training_step_result = training_step(training, 2.0);
   failures += unit_test_report("training_step()", training_step_result == 1, "it refuses a step with a gradient asked for but not added");
   failures += unit_test_identical("training_step()", parameters, original, 2);
-  int training_add_gradients_result = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", training_add_gradients_result == 0, "it adds the waiting gradient");
+  int training_add_gradient_result = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", training_add_gradient_result == 0, "it adds the waiting gradient");
   training_step_result = training_step(training, 2.0);
   failures += unit_test_report("training_step()", training_step_result == 0, "it steps once the gradient is added");
   sum[0] = first_gradient[0] + second_gradient[0];
@@ -791,8 +833,8 @@ static int check_step_gradient(void) {
   }
   double first_parameters[] = {1.0, -2.0};
   double second_parameters[] = {3.0};
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 1, 0);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 1, 0);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -811,36 +853,36 @@ static int check_step_gradient(void) {
   for (int example = 0; example < 2; example++) {
     status = write_gradient(training, 0, first_gradients[example], 2);
     status += write_gradient(training, 1, second_gradients[example], 1);
-    failures += unit_test_report("training_add_gradients()", status == 0, "it adds the example");
+    failures += unit_test_report("training_add_gradient()", status == 0, "it adds the example");
   }
   status = training_step(training, 4.0);
   failures += unit_test_report("training_step()", status == 0, "it steps the first batch");
-  const double *first_step = training_step_gradient(training, 0);
-  const double *second_step = training_step_gradient(training, 1);
-  failures += unit_test_identical("training_step_gradient(): the first group", first_step, first_batch_first, 2);
-  failures += unit_test_identical("training_step_gradient(): the second group", second_step, first_batch_second, 1);
+  const double *first_step = training_last_step_gradient(training, 0);
+  const double *second_step = training_last_step_gradient(training, 1);
+  failures += unit_test_identical("training_last_step_gradient(): the first group", first_step, first_batch_first, 2);
+  failures += unit_test_identical("training_last_step_gradient(): the second group", second_step, first_batch_second, 1);
 
   // A buffer that is asked for doesn't end it; a gradient that is added does, for its
   // own group only.
-  double *buffer = training_gradient(training, 0);
-  first_step = training_step_gradient(training, 0);
-  failures += unit_test_report("training_step_gradient()", (buffer != NULL) && (first_step != NULL), "it stays while the next example is written");
+  double *buffer = training_begin_gradient(training, 0);
+  first_step = training_last_step_gradient(training, 0);
+  failures += unit_test_report("training_last_step_gradient()", (buffer != NULL) && (first_step != NULL), "it stays while the next example is written");
   status = write_gradient(training, 0, first_gradients[0], 2);
-  first_step = training_step_gradient(training, 0);
-  second_step = training_step_gradient(training, 1);
-  failures += unit_test_report("training_step_gradient()", (status == 0) && (first_step == NULL), "it ends with the group's next gradient");
-  failures += unit_test_identical("training_step_gradient(): the group without a new gradient", second_step, first_batch_second, 1);
+  first_step = training_last_step_gradient(training, 0);
+  second_step = training_last_step_gradient(training, 1);
+  failures += unit_test_report("training_last_step_gradient()", (status == 0) && (first_step == NULL), "it ends with the group's next gradient");
+  failures += unit_test_identical("training_last_step_gradient(): the group without a new gradient", second_step, first_batch_second, 1);
 
   // The second batch has only one example, and nothing of the first batch.
   status = write_gradient(training, 1, second_gradients[0], 1);
   status += training_step(training, 2.0);
   status += training_add_epoch(training, 1.0);
-  status += training_finish(training);
+  status += training_finish_with_best(training);
   failures += unit_test_report("training_step()", status == 0, "it steps the second batch, and the training ends");
-  first_step = training_step_gradient(training, 0);
-  second_step = training_step_gradient(training, 1);
-  failures += unit_test_identical("training_step_gradient(): the first group's second batch", first_step, second_batch_first, 2);
-  failures += unit_test_identical("training_step_gradient(): the second group's second batch", second_step, second_batch_second, 1);
+  first_step = training_last_step_gradient(training, 0);
+  second_step = training_last_step_gradient(training, 1);
+  failures += unit_test_identical("training_last_step_gradient(): the first group's second batch", first_step, second_batch_first, 2);
+  failures += unit_test_identical("training_last_step_gradient(): the second group's second batch", second_step, second_batch_second, 1);
   training_destroy(training);
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
@@ -878,7 +920,7 @@ static int check_step_divisor(void) {
   }
   double parameters[] = {1.0, -2.0};
   const double original[] = {1.0, -2.0};
-  int status = training_add(training, parameters, 2, 1);
+  int status = training_add_group(training, parameters, 2, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -1017,8 +1059,8 @@ static int make_known_answer_fixture(struct known_answer_fixture *fixture, doubl
   if (training == NULL) {
     return 1;
   }
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 3, 0);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 3, 0);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -1255,9 +1297,9 @@ static int make_prng_fixture(struct prng_fixture *fixture, double *first_paramet
   if (training == NULL) {
     return 1;
   }
-  status = training_add(training, first_parameters, 3, 1);
-  status += training_add(training, second_parameters, 2, 0);
-  status += training_add(training, third_parameters, 3, 1);
+  status = training_add_group(training, first_parameters, 3, 1);
+  status += training_add_group(training, second_parameters, 2, 0);
+  status += training_add_group(training, third_parameters, 3, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -1394,10 +1436,10 @@ static int check_determinism(void) {
     training_destroy(second_training);
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
-  int status = training_add(first_training, first_parameters, 2, 1);
-  status += training_add(first_training, second_parameters, 3, 0);
-  status += training_add(second_training, first_parameters_again, 2, 1);
-  status += training_add(second_training, second_parameters_again, 3, 0);
+  int status = training_add_group(first_training, first_parameters, 2, 1);
+  status += training_add_group(first_training, second_parameters, 3, 0);
+  status += training_add_group(second_training, first_parameters_again, 2, 1);
+  status += training_add_group(second_training, second_parameters_again, 3, 0);
   status += training_start(first_training);
   status += training_start(second_training);
   if (status != 0) {
@@ -1461,7 +1503,7 @@ static int check_create_refusal_reasons(struct log_recorder *recorder) {
 }
 
 /**
- * Checks the logged reasons of `training_add()`.
+ * Checks the logged reasons of `training_add_group()`.
  *
  * @param struct log_recorder *recorder
  *   The recorder, started.
@@ -1478,32 +1520,32 @@ static int check_add_refusal_reasons(struct log_recorder *recorder) {
   int failures = 0;
   int status = 0;
   log_recorder_clear(recorder);
-  status = training_add(NULL, parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses no training");
+  status = training_add_group(NULL, parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses no training");
   failures += check_logged_refusal(recorder, "no training");
 
   log_recorder_clear(recorder);
-  status = training_add(training, NULL, 2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses no parameters");
+  status = training_add_group(training, NULL, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses no parameters");
   failures += check_logged_refusal(recorder, "no parameters");
 
   log_recorder_clear(recorder);
-  status = training_add(training, parameters, 0, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a count of 0");
+  status = training_add_group(training, parameters, 0, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a count of 0");
   failures += check_logged_refusal(recorder, "parameter count below 1");
 
   log_recorder_clear(recorder);
-  status = training_add(training, parameters, 2, 2);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a decay flag of 2");
+  status = training_add_group(training, parameters, 2, 2);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a decay flag of 2");
   failures += check_logged_refusal(recorder, "use_weight_decay is neither 0 nor 1");
 
-  status = training_add(training, parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts a first group");
+  status = training_add_group(training, parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts a first group");
 
   log_recorder_clear(recorder);
-  status = training_add(training, parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses the same parameters twice");
-  failures += check_logged_refusal(recorder, "parameters added before");
+  status = training_add_group(training, parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses the same parameters twice");
+  failures += check_logged_refusal(recorder, "parameters overlap a group");
   training_destroy(training);
 
   struct training *huge = training_create(&training_test_settings);
@@ -1512,11 +1554,11 @@ static int check_add_refusal_reasons(struct log_recorder *recorder) {
   }
   double huge_parameters[] = {1.0};
   double extra_parameters[] = {2.0};
-  status = training_add(huge, huge_parameters, INT_MAX, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts a group of INT_MAX values");
+  status = training_add_group(huge, huge_parameters, INT_MAX, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts a group of INT_MAX values");
   log_recorder_clear(recorder);
-  status = training_add(huge, extra_parameters, 1, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a total past INT_MAX");
+  status = training_add_group(huge, extra_parameters, 1, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a total past INT_MAX");
   failures += check_logged_refusal(recorder, "total would pass INT_MAX");
   training_destroy(huge);
   return failures;
@@ -1554,8 +1596,8 @@ static int check_start_refusal_reasons(struct log_recorder *recorder) {
   }
   double parameters[] = {1.0, -2.0};
   double late_parameters[] = {3.0};
-  status = training_add(training, parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts one group");
+  status = training_add_group(training, parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts one group");
   status = training_start(training);
   failures += unit_test_report("training_start()", status == 0, "it starts with one group");
 
@@ -1565,8 +1607,8 @@ static int check_start_refusal_reasons(struct log_recorder *recorder) {
   failures += check_logged_refusal(recorder, "training already started");
 
   log_recorder_clear(recorder);
-  status = training_add(training, late_parameters, 1, 1);
-  failures += unit_test_report("training_add()", status == 1, "it refuses a group after the start");
+  status = training_add_group(training, late_parameters, 1, 1);
+  failures += unit_test_report("training_add_group()", status == 1, "it refuses a group after the start");
   failures += check_logged_refusal(recorder, "training already started");
   training_destroy(training);
   return failures;
@@ -1588,27 +1630,27 @@ static int check_unstarted_refusal_reasons(struct log_recorder *recorder) {
   }
   double parameters[] = {1.0, -2.0};
   int failures = 0;
-  int status = training_add(training, parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts one group before the start");
+  int status = training_add_group(training, parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts one group before the start");
 
   log_recorder_clear(recorder);
-  double *buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", buffer == NULL, "it gives no buffer before the start");
+  double *buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", buffer == NULL, "it gives no buffer before the start");
   failures += check_logged_refusal(recorder, "training not started");
 
   log_recorder_clear(recorder);
-  buffer = training_gradient(NULL, 0);
-  failures += unit_test_report("training_gradient()", buffer == NULL, "it gives no buffer for no training");
+  buffer = training_begin_gradient(NULL, 0);
+  failures += unit_test_report("training_begin_gradient()", buffer == NULL, "it gives no buffer for no training");
   failures += check_logged_refusal(recorder, "no training");
 
   log_recorder_clear(recorder);
-  status = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a gradient before the start");
+  status = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", status == 1, "it refuses a gradient before the start");
   failures += check_logged_refusal(recorder, "training not started");
 
   log_recorder_clear(recorder);
-  status = training_add_gradients(NULL, 0);
-  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a gradient for no training");
+  status = training_add_gradient(NULL, 0);
+  failures += unit_test_report("training_add_gradient()", status == 1, "it refuses a gradient for no training");
   failures += check_logged_refusal(recorder, "no training");
 
   log_recorder_clear(recorder);
@@ -1622,13 +1664,13 @@ static int check_unstarted_refusal_reasons(struct log_recorder *recorder) {
   failures += check_logged_refusal(recorder, "no training");
 
   log_recorder_clear(recorder);
-  const double *step_gradient = training_step_gradient(training, 0);
-  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it gives none before the start");
+  const double *step_gradient = training_last_step_gradient(training, 0);
+  failures += unit_test_report("training_last_step_gradient()", step_gradient == NULL, "it gives none before the start");
   failures += check_logged_refusal(recorder, "training not started");
 
   log_recorder_clear(recorder);
-  step_gradient = training_step_gradient(NULL, 0);
-  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it gives none for no training");
+  step_gradient = training_last_step_gradient(NULL, 0);
+  failures += unit_test_report("training_last_step_gradient()", step_gradient == NULL, "it gives none for no training");
   failures += check_logged_refusal(recorder, "no training");
   training_destroy(training);
   return failures;
@@ -1660,9 +1702,9 @@ static int check_step_refusal_reasons(struct log_recorder *recorder, struct trai
 
   const double gradient[] = {0.5, -0.25};
   status = write_gradient(training, 0, gradient, 2);
-  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the first example");
-  double *buffer = training_gradient(training, 0);
-  failures += unit_test_report("training_gradient()", buffer != NULL, "it gives the buffer for the second example");
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the first example");
+  double *buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", buffer != NULL, "it gives the buffer for the second example");
   if (buffer != NULL) {
     buffer[0] = gradient[0];
     buffer[1] = gradient[1];
@@ -1670,17 +1712,17 @@ static int check_step_refusal_reasons(struct log_recorder *recorder, struct trai
   log_recorder_clear(recorder);
   status = training_step(training, 1.0);
   failures += unit_test_report("training_step()", status == 1, "it refuses a step with a gradient asked for but not added");
-  failures += check_logged_refusal(recorder, "a gradient was made fresh and not added");
+  failures += check_logged_refusal(recorder, "a gradient was begun and not added");
 
-  status = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the waiting gradient");
+  status = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the waiting gradient");
   status = training_step(training, 1.0);
   failures += unit_test_report("training_step()", status == 0, "it steps once the gradient is added");
   return failures;
 }
 
 /**
- * Checks that a gradient made fresh for the last of three groups, after
+ * Checks that a gradient begun for the last of three groups, after
  * its own gradient was already added, stops the step.
  *
  * @param struct log_recorder *recorder
@@ -1698,9 +1740,9 @@ static int check_last_group_waiting(struct log_recorder *recorder) {
     return unit_test_report("training_create()", 0, "it accepts the settings for the last-group checks");
   }
   int failures = 0;
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 3, 0);
-  status += training_add(training, third_parameters, 2, 1);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 3, 0);
+  status += training_add_group(training, third_parameters, 2, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -1713,14 +1755,14 @@ static int check_last_group_waiting(struct log_recorder *recorder) {
   status += write_gradient(training, 1, second_gradient, 3);
   status += write_gradient(training, 2, third_gradient, 2);
   failures += unit_test_report("write_gradient()", status == 0, "it adds every group's gradient");
-  double *buffer = training_gradient(training, 2);
-  failures += unit_test_report("training_gradient()", buffer != NULL, "it makes the last group's gradient fresh again");
+  double *buffer = training_begin_gradient(training, 2);
+  failures += unit_test_report("training_begin_gradient()", buffer != NULL, "it begins the last group's gradient again");
   log_recorder_clear(recorder);
   status = training_step(training, 1.0);
   failures += unit_test_report("training_step()", status == 1, "it refuses a step with the last group's gradient waiting");
-  failures += check_logged_refusal(recorder, "a gradient was made fresh and not added");
-  status = training_add_gradients(training, 2);
-  failures += unit_test_report("training_add_gradients()", status == 0, "it adds the last group's waiting gradient");
+  failures += check_logged_refusal(recorder, "a gradient was begun and not added");
+  status = training_add_gradient(training, 2);
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the last group's waiting gradient");
   status = training_step(training, 1.0);
   failures += unit_test_report("training_step()", status == 0, "it steps once the last group's gradient is added");
   training_destroy(training);
@@ -1743,7 +1785,7 @@ static int check_started_refusal_reasons(struct log_recorder *recorder) {
   }
   double parameters[] = {1.0, -2.0};
   int failures = 0;
-  int status = training_add(training, parameters, 2, 1);
+  int status = training_add_group(training, parameters, 2, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -1751,38 +1793,38 @@ static int check_started_refusal_reasons(struct log_recorder *recorder) {
   }
 
   log_recorder_clear(recorder);
-  double *buffer = training_gradient(training, -1);
-  failures += unit_test_report("training_gradient()", buffer == NULL, "it refuses a negative index");
+  double *buffer = training_begin_gradient(training, -1);
+  failures += unit_test_report("training_begin_gradient()", buffer == NULL, "it refuses a negative index");
   failures += check_logged_refusal(recorder, "group index out of range");
 
   log_recorder_clear(recorder);
-  buffer = training_gradient(training, 1);
-  failures += unit_test_report("training_gradient()", buffer == NULL, "it refuses an index past the list");
+  buffer = training_begin_gradient(training, 1);
+  failures += unit_test_report("training_begin_gradient()", buffer == NULL, "it refuses an index past the list");
   failures += check_logged_refusal(recorder, "group index out of range");
 
   log_recorder_clear(recorder);
-  status = training_add_gradients(training, 0);
-  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a gradient that was not made fresh");
-  failures += check_logged_refusal(recorder, "gradient not made fresh");
+  status = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", status == 1, "it refuses a gradient that was not begun");
+  failures += check_logged_refusal(recorder, "no gradient was begun");
 
   log_recorder_clear(recorder);
-  status = training_add_gradients(training, -1);
-  failures += unit_test_report("training_add_gradients()", status == 1, "it refuses a negative index");
+  status = training_add_gradient(training, -1);
+  failures += unit_test_report("training_add_gradient()", status == 1, "it refuses a negative index");
   failures += check_logged_refusal(recorder, "group index out of range");
 
   log_recorder_clear(recorder);
-  const double *step_gradient = training_step_gradient(training, -1);
-  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it refuses a negative index");
+  const double *step_gradient = training_last_step_gradient(training, -1);
+  failures += unit_test_report("training_last_step_gradient()", step_gradient == NULL, "it refuses a negative index");
   failures += check_logged_refusal(recorder, "group index out of range");
 
   log_recorder_clear(recorder);
-  step_gradient = training_step_gradient(training, 1);
-  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it refuses an index past the list");
+  step_gradient = training_last_step_gradient(training, 1);
+  failures += unit_test_report("training_last_step_gradient()", step_gradient == NULL, "it refuses an index past the list");
   failures += check_logged_refusal(recorder, "group index out of range");
 
   log_recorder_clear(recorder);
-  step_gradient = training_step_gradient(training, 0);
-  failures += unit_test_report("training_step_gradient()", step_gradient == NULL, "it gives none before the first step");
+  step_gradient = training_last_step_gradient(training, 0);
+  failures += unit_test_report("training_last_step_gradient()", step_gradient == NULL, "it gives none before the first step");
   failures += check_logged_refusal(recorder, "no step since the last gradient");
 
   failures += check_step_refusal_reasons(recorder, training);
@@ -1813,8 +1855,8 @@ static struct training *make_epoch_training(double *first_parameters, double *se
   if (training == NULL) {
     return NULL;
   }
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 3, 0);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 3, 0);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -1822,6 +1864,68 @@ static struct training *make_epoch_training(double *first_parameters, double *se
   }
   return training;
 }
+
+/**
+ * One group that may share values with another, which has the values 2 to 5 of an
+ * array of 8.
+ */
+struct overlap_row {
+
+  /**
+   * What the call has to do, said in plain words.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * The first value of the new group, counted from 0.
+   *
+   * @var int start.
+   */
+  int start;
+
+  /**
+   * How many values the new group has.
+   *
+   * @var int count.
+   */
+  int count;
+
+  /**
+   * What `training_add_group()` has to return.
+   *
+   * @var int expected_status.
+   */
+  int expected_status;
+};
+
+/**
+ * One gradient value and divisor whose mean is not finite.
+ */
+struct bad_mean_row {
+
+  /**
+   * What is wrong with the mean, said in plain words.
+   *
+   * @var const char *name.
+   */
+  const char *name;
+
+  /**
+   * The value of the gradient.
+   *
+   * @var double value.
+   */
+  double value;
+
+  /**
+   * What the sum is divided by.
+   *
+   * @var double divisor.
+   */
+  double divisor;
+};
 
 /**
  * One table of losses and the epochs it has to run.
@@ -2012,22 +2116,22 @@ static int check_epoch_no_best_refusal_reasons(struct log_recorder *recorder) {
   status += training_add_epoch(no_best, INFINITY);
   failures += unit_test_report("training_add_epoch()", status == 0, "it counts a loss that is not a number and an infinite one");
   log_recorder_clear(recorder);
-  status = training_finish(no_best);
-  failures += unit_test_report("training_finish()", status == 1, "it refuses a finish with no best epoch");
+  status = training_finish_with_best(no_best);
+  failures += unit_test_report("training_finish_with_best()", status == 1, "it refuses a finish with no best epoch");
   failures += check_logged_refusal(recorder, "no best epoch");
-  failures += unit_test_identical("training_finish()", no_best_parameters, no_best_first_original, 2);
-  failures += unit_test_identical("training_finish()", no_best_second, no_best_second_original, 3);
+  failures += unit_test_identical("training_finish_with_best()", no_best_parameters, no_best_first_original, 2);
+  failures += unit_test_identical("training_finish_with_best()", no_best_second, no_best_second_original, 3);
   int goes_on = training_goes_on(no_best);
   failures += unit_test_report("training_goes_on()", goes_on == 1, "it is not finished when no epoch was the best");
   status = training_add_epoch(no_best, 2.0);
   failures += unit_test_report("training_add_epoch()", status == 0, "it counts a better epoch after the refused finish");
-  status = training_finish(no_best);
-  failures += unit_test_report("training_finish()", status == 0, "it finishes once an epoch was the best");
+  status = training_finish_with_best(no_best);
+  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes once an epoch was the best");
   goes_on = training_goes_on(no_best);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on after the finish");
   log_recorder_clear(recorder);
-  status = training_finish(no_best);
-  failures += unit_test_report("training_finish()", status == 1, "it refuses a second finish");
+  status = training_finish_with_best(no_best);
+  failures += unit_test_report("training_finish_with_best()", status == 1, "it refuses a second finish");
   failures += check_logged_refusal(recorder, "training already finished");
   log_recorder_clear(recorder);
   status = training_add_epoch(no_best, 1.0);
@@ -2064,8 +2168,8 @@ static int check_epoch_refusal_reasons(struct log_recorder *recorder) {
   failures += unit_test_report("training_add_epoch()", status == 1, "it refuses no training");
   failures += check_logged_refusal(recorder, "no training");
   log_recorder_clear(recorder);
-  status = training_finish(NULL);
-  failures += unit_test_report("training_finish()", status == 1, "it refuses no training");
+  status = training_finish_with_best(NULL);
+  failures += unit_test_report("training_finish_with_best()", status == 1, "it refuses no training");
   failures += check_logged_refusal(recorder, "no training");
   int goes_on = training_goes_on(NULL);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on for no training");
@@ -2074,8 +2178,8 @@ static int check_epoch_refusal_reasons(struct log_recorder *recorder) {
     return failures + unit_test_report("training_create()", 0, "it accepts the settings for the unstarted epoch checks");
   }
   double unstarted_parameters[] = {1.0, -2.0};
-  status = training_add(unstarted, unstarted_parameters, 2, 1);
-  failures += unit_test_report("training_add()", status == 0, "it accepts one group before the start");
+  status = training_add_group(unstarted, unstarted_parameters, 2, 1);
+  failures += unit_test_report("training_add_group()", status == 0, "it accepts one group before the start");
   goes_on = training_goes_on(unstarted);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it does not go on before the start");
   log_recorder_clear(recorder);
@@ -2083,12 +2187,286 @@ static int check_epoch_refusal_reasons(struct log_recorder *recorder) {
   failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch before the start");
   failures += check_logged_refusal(recorder, "training not started");
   log_recorder_clear(recorder);
-  status = training_finish(unstarted);
-  failures += unit_test_report("training_finish()", status == 1, "it refuses a finish before the start");
+  status = training_finish_with_best(unstarted);
+  failures += unit_test_report("training_finish_with_best()", status == 1, "it refuses a finish before the start");
   failures += check_logged_refusal(recorder, "training not started");
   training_destroy(unstarted);
   failures += check_epoch_limit_refusal_reasons(recorder);
   failures += check_epoch_no_best_refusal_reasons(recorder);
+  return failures;
+}
+
+/**
+ * Checks that a finished training refuses gradients and steps, so that the best
+ * parameters stay.
+ *
+ * Before the finish, both groups have a gradient, and one more waits for the
+ * first group: without the refusals, each of the calls would succeed.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_finished_refusal_reasons(struct log_recorder *recorder) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  const double first_best[] = {1.0, -2.0};
+  const double second_best[] = {3.0, -1.0, 0.5};
+  const double first_gradient[] = {0.5, -0.25};
+  const double second_gradient[] = {0.25, -1.0, 0.75};
+  struct training *training = make_epoch_training(first_parameters, second_parameters, 2, 10);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the training");
+  }
+  int status = training_add_epoch(training, 1.0);
+  status += write_gradient(training, 0, first_gradient, 2);
+  status += write_gradient(training, 1, second_gradient, 3);
+  const double *waiting = training_begin_gradient(training, 0);
+  status += training_finish_with_best(training);
+  int failures = unit_test_report("training_finish_with_best()", status == 0 && waiting != NULL, "it finishes while a gradient waits");
+  log_recorder_clear(recorder);
+  status = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", status == 1, "it refuses a gradient after the finish");
+  failures += check_logged_refusal(recorder, "training already finished");
+  log_recorder_clear(recorder);
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step after the finish");
+  failures += check_logged_refusal(recorder, "training already finished");
+  failures += unit_test_identical("training_step(): the first group keeps its best parameters", first_parameters, first_best, 2);
+  failures += unit_test_identical("training_step(): the second group keeps its best parameters", second_parameters, second_best, 3);
+  log_recorder_clear(recorder);
+  const double *late = training_begin_gradient(training, 1);
+  failures += unit_test_report("training_begin_gradient()", late == NULL, "it refuses to begin a gradient after the finish");
+  failures += check_logged_refusal(recorder, "training already finished");
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks that groups which share a value are refused, and that groups which only
+ * touch are not.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_overlap_refusal_reasons(struct log_recorder *recorder) {
+  const struct overlap_row rows[] = {
+    {"it refuses a group that starts at the last value of another", 5, 2, 1},
+    {"it refuses a group that ends at the first value of another", 1, 2, 1},
+    {"it refuses a group inside of another", 3, 1, 1},
+    {"it refuses a group around another", 1, 6, 1},
+    {"it accepts a group right before another", 0, 2, 0},
+    {"it accepts a group right after another", 6, 2, 0},
+  };
+  int failures = 0;
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    double values[8] = {0.0};
+    double other_values[1] = {0.0};
+    struct training *training = training_create(&training_test_settings);
+    int status = training_add_group(training, other_values, 1, 1);
+    status += training_add_group(training, &values[2], 4, 1);
+    failures += unit_test_report("training_add_group()", status == 0, "it accepts two groups apart from each other");
+    log_recorder_clear(recorder);
+    status = training_add_group(training, &values[rows[i].start], rows[i].count, 1);
+    failures += unit_test_report("training_add_group()", status == rows[i].expected_status, rows[i].name);
+    if (rows[i].expected_status != 0) {
+      failures += check_logged_refusal(recorder, "parameters overlap a group");
+    }
+    training_destroy(training);
+  }
+  return failures;
+}
+
+/**
+ * Checks that an epoch is refused while a gradient waits: its batch would run
+ * into the next epoch.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_open_batch_refusal_reasons(struct log_recorder *recorder) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  const double first_gradient[] = {0.5, -0.25};
+  const double second_gradient[] = {0.25, -1.0, 0.75};
+  struct training *training = make_epoch_training(first_parameters, second_parameters, 2, 10);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the training");
+  }
+  const double *buffer = training_begin_gradient(training, 1);
+  int failures = unit_test_report("training_begin_gradient()", buffer != NULL, "it begins a gradient of the second group");
+  log_recorder_clear(recorder);
+  int status = training_add_epoch(training, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch while a gradient is begun and not added");
+  failures += check_logged_refusal(recorder, "a gradient was begun and not added");
+  status = write_gradient(training, 1, second_gradient, 3);
+  failures += unit_test_report("training_add_gradient()", status == 0, "it adds the gradient of the second group");
+  log_recorder_clear(recorder);
+  status = training_add_epoch(training, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch while a gradient is added and not stepped");
+  failures += check_logged_refusal(recorder, "a gradient was added and not stepped");
+  status = write_gradient(training, 0, first_gradient, 2);
+  status += training_step(training, 1.0);
+  status += training_add_epoch(training, 1.0);
+  failures += unit_test_report("training_add_epoch()", status == 0, "it counts the epoch after the step");
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks that a training whose step has failed doesn't go on, and refuses
+ * gradients, steps and epochs.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ * @param struct training *training
+ *   The training, whose last step has failed.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_failed_training(struct log_recorder *recorder, struct training *training) {
+  const int goes_on = training_goes_on(training);
+  int failures = unit_test_report("training_goes_on()", goes_on == 0, "it doesn't go on after a failed step");
+  log_recorder_clear(recorder);
+  const double *buffer = training_begin_gradient(training, 0);
+  failures += unit_test_report("training_begin_gradient()", buffer == NULL, "it refuses to begin a gradient after a failed step");
+  failures += check_logged_refusal(recorder, "training ended by a failed step");
+  log_recorder_clear(recorder);
+  int status = training_add_gradient(training, 0);
+  failures += unit_test_report("training_add_gradient()", status == 1, "it refuses a gradient after a failed step");
+  failures += check_logged_refusal(recorder, "training ended by a failed step");
+  log_recorder_clear(recorder);
+  status = training_step(training, 1.0);
+  failures += unit_test_report("training_step()", status == 1, "it refuses a step after a failed one");
+  failures += check_logged_refusal(recorder, "training ended by a failed step");
+  log_recorder_clear(recorder);
+  status = training_add_epoch(training, 0.5);
+  failures += unit_test_report("training_add_epoch()", status == 1, "it refuses an epoch after a failed step");
+  failures += check_logged_refusal(recorder, "training ended by a failed step");
+  return failures;
+}
+
+/**
+ * Checks one gradient whose mean is not finite: the step is refused before any
+ * group has changed, and the finish still gives the best parameters back.
+ *
+ * The bad value is the last one of the last group, so every other value of every
+ * group is looked at before it.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ * @param const struct bad_mean_row *row
+ *   The value and the divisor.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int run_bad_mean_row(struct log_recorder *recorder, const struct bad_mean_row *row) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  const double first_gradient[] = {0.5, -0.25};
+  const double good_gradient[] = {0.25, -1.0, 0.75};
+  const double bad_gradient[] = {0.25, -1.0, row->value};
+  double first_best[2];
+  double second_best[3];
+  double first_last[2];
+  double second_last[3];
+  struct training *training = make_epoch_training(first_parameters, second_parameters, 2, 10);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the training");
+  }
+  int status = take_scripted_step(training, first_gradient, good_gradient);
+  status += training_add_epoch(training, 1.0);
+  save_epoch_parameters(first_parameters, first_best, second_parameters, second_best);
+  status += take_scripted_step(training, first_gradient, good_gradient);
+  save_epoch_parameters(first_parameters, first_last, second_parameters, second_last);
+  status += write_gradient(training, 0, first_gradient, 2);
+  status += write_gradient(training, 1, bad_gradient, 3);
+  int failures = unit_test_report("training_add_gradient()", status == 0, "it takes two good steps and adds the bad gradient");
+  log_recorder_clear(recorder);
+  status = training_step(training, row->divisor);
+  failures += unit_test_report("training_step() refuses", status == 1, row->name);
+  failures += check_logged_refusal(recorder, "a gradient is not finite");
+  failures += unit_test_identical("training_step(): the first group stays as it was", first_parameters, first_last, 2);
+  failures += unit_test_identical("training_step(): the second group stays as it was", second_parameters, second_last, 3);
+  failures += check_failed_training(recorder, training);
+  status = training_finish_with_best(training);
+  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes after the refused step");
+  failures += unit_test_identical("training_finish_with_best(): the first group has its best parameters", first_parameters, first_best, 2);
+  failures += unit_test_identical("training_finish_with_best(): the second group has its best parameters", second_parameters, second_best, 3);
+  training_destroy(training);
+  return failures;
+}
+
+/**
+ * Checks that `training_step()` refuses every gradient whose mean is not finite.
+ *
+ * @param struct log_recorder *recorder
+ *   The recorder, started.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_bad_mean_refusal_reasons(struct log_recorder *recorder) {
+  const struct bad_mean_row rows[] = {
+    {"a gradient that is not a number", NAN, 1.0},
+    {"an infinite gradient", INFINITY, 1.0},
+    {"a gradient of minus infinity", -INFINITY, 1.0},
+    {"a sum that the divisor makes infinite", 1e10, 1e-300},
+  };
+  int failures = 0;
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    failures += run_bad_mean_row(recorder, &rows[i]);
+  }
+  return failures;
+}
+
+/**
+ * Checks that the usual loop ends when the gradients are no numbers any more, for
+ * a caller who looks at no status.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_loop_ends_after_failed_step(void) {
+  double first_parameters[] = {1.0, -2.0};
+  double second_parameters[] = {3.0, -1.0, 0.5};
+  const double good_first[] = {0.5, -0.25};
+  const double good_second[] = {0.25, -1.0, 0.75};
+  const double bad_second[] = {0.25, NAN, 0.75};
+  double first_best[2];
+  double second_best[3];
+  struct training *training = make_epoch_training(first_parameters, second_parameters, 10, 20);
+  if (training == NULL) {
+    return unit_test_report("make_epoch_training()", 0, "it starts the training");
+  }
+
+  // The second epoch is the best. From the third on, no gradient is a number.
+  int epoch = 0;
+  while (training_goes_on(training) != 0 && epoch < 100) {
+    epoch = epoch + 1;
+    const double *second_gradient = (epoch < 3) ? good_second : bad_second;
+    take_scripted_step(training, good_first, second_gradient);
+    if (epoch == 2) {
+      save_epoch_parameters(first_parameters, first_best, second_parameters, second_best);
+    }
+    training_add_epoch(training, 1.0 / (double)epoch);
+  }
+  int failures = unit_test_value("training_goes_on(): the epochs of the loop", (double)epoch, 3.0, 0.0);
+  const int status = training_finish_with_best(training);
+  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes after the loop");
+  failures += unit_test_identical("training_finish_with_best(): the first group has its best parameters", first_parameters, first_best, 2);
+  failures += unit_test_identical("training_finish_with_best(): the second group has its best parameters", second_parameters, second_best, 3);
+  training_destroy(training);
   return failures;
 }
 
@@ -2114,6 +2492,11 @@ static int check_refusal_reasons(void) {
   failures += check_started_refusal_reasons(&recorder);
   failures += check_last_group_waiting(&recorder);
   failures += check_epoch_refusal_reasons(&recorder);
+  failures += check_finished_refusal_reasons(&recorder);
+  failures += check_overlap_refusal_reasons(&recorder);
+  failures += check_open_batch_refusal_reasons(&recorder);
+  failures += check_bad_mean_refusal_reasons(&recorder);
+  failures += check_loop_ends_after_failed_step();
   log_recorder_stop(&recorder);
   if (failures > 0) {
     return EXIT_FAILURE;
@@ -2142,9 +2525,9 @@ static int check_adamw_step_refusal(void) {
   if (training == NULL) {
     return unit_test_report("training_create()", 0, "it accepts the settings");
   }
-  int status = training_add(training, first_parameters, 2, 1);
-  status += training_add(training, second_parameters, 3, 0);
-  status += training_add(training, third_parameters, 2, 1);
+  int status = training_add_group(training, first_parameters, 2, 1);
+  status += training_add_group(training, second_parameters, 3, 0);
+  status += training_add_group(training, third_parameters, 2, 1);
   status += training_start(training);
   if (status != 0) {
     training_destroy(training);
@@ -2167,6 +2550,7 @@ static int check_adamw_step_refusal(void) {
   const int step_result = training_step(training, 1.0);
   int failures = unit_test_report("training_step()", step_result == 1, "it refuses when adamw_step() refuses");
   failures += check_logged_refusal(&recorder, "adamw_step() refused");
+  failures += check_failed_training(&recorder, training);
   log_recorder_stop(&recorder);
   failures += unit_test_report("training_step()", first_parameters[0] != 1.0, "the first group is already stepped");
   failures += unit_test_identical("training_step()", second_parameters, second_original, 3);
@@ -2179,31 +2563,7 @@ static int check_adamw_step_refusal(void) {
 }
 
 /**
- * Save both groups' parameters, filling the saved arrays with the sentinel
- * first so a copy that misses a value shows instead of passing by luck.
- *
- * @param double *first_parameters
- *   The first group's parameters.
- * @param double *first_saved
- *   Where the first group's parameters are saved.
- * @param double *second_parameters
- *   The second group's parameters.
- * @param double *second_saved
- *   Where the second group's parameters are saved.
- */
-static void save_epoch_parameters(double *first_parameters, double *first_saved, double *second_parameters, double *second_saved) {
-  fill_with_sentinel(first_saved, 2);
-  fill_with_sentinel(second_saved, 3);
-  for (int i = 0; i < 2; i++) {
-    first_saved[i] = first_parameters[i];
-  }
-  for (int i = 0; i < 3; i++) {
-    second_saved[i] = second_parameters[i];
-  }
-}
-
-/**
- * Checks that `training_finish()` restores the best epoch's parameters,
+ * Checks that `training_finish_with_best()` restores the best epoch's parameters,
  * bit for bit, after worse and equal epochs.
  *
  * @return int
@@ -2233,10 +2593,10 @@ static int check_best_parameters_restored(void) {
   }
   int goes_on = training_goes_on(training);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops after the equal epoch reaches the patience");
-  const int finish_status = training_finish(training);
-  failures += unit_test_report("training_finish()", finish_status == 0, "it finishes");
-  failures += unit_test_identical("training_finish()", first_parameters, first_best, 2);
-  failures += unit_test_identical("training_finish()", second_parameters, second_best, 3);
+  const int finish_status = training_finish_with_best(training);
+  failures += unit_test_report("training_finish_with_best()", finish_status == 0, "it finishes");
+  failures += unit_test_identical("training_finish_with_best()", first_parameters, first_best, 2);
+  failures += unit_test_identical("training_finish_with_best()", second_parameters, second_best, 3);
   training_destroy(training);
   if (failures > 0) {
     return EXIT_FAILURE;
@@ -2280,10 +2640,10 @@ static int run_limit_epoch_training(const double losses[], int save_epoch, const
   }
   int goes_on = training_goes_on(training);
   failures += unit_test_report("training_goes_on()", goes_on == 0, "it stops at the maximum number of epochs");
-  int finish_status = training_finish(training);
-  failures += unit_test_report("training_finish()", finish_status == 0, "it finishes and restores the saved epoch");
-  failures += unit_test_identical("training_finish()", first_parameters, first_saved, 2);
-  failures += unit_test_identical("training_finish()", second_parameters, second_saved, 3);
+  int finish_status = training_finish_with_best(training);
+  failures += unit_test_report("training_finish_with_best()", finish_status == 0, "it finishes and restores the saved epoch");
+  failures += unit_test_identical("training_finish_with_best()", first_parameters, first_saved, 2);
+  failures += unit_test_identical("training_finish_with_best()", second_parameters, second_saved, 3);
   training_destroy(training);
   return failures;
 }
@@ -2316,6 +2676,7 @@ int run_training_unit_tests(void) {
   // Run every check; one failure does not stop the rest.
   int (*checks[])(void) = {
     check_create_validation,
+    check_create_full_decay,
     check_add_validation,
     check_add_total_overflow,
     check_count_parameters,

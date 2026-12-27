@@ -7,8 +7,8 @@
  * weights of a layer or its bias. The caller owns the model, the data, the
  * loss and its gradients, the order of the examples and the size of a batch;
  * the library knows numbers only. The caller writes the gradient of one
- * example into the buffer `training_gradient()` gives, adds it with
- * `training_add_gradients()`, and after the last example of the batch calls
+ * example into the buffer `training_begin_gradient()` gives, adds it with
+ * `training_add_gradient()`, and after the last example of the batch calls
  * `training_step()` once.
  *
  * Every refusal is logged with `logger_log(LOGGER_ERROR, "training", ...)`
@@ -37,10 +37,10 @@
 #define TRAINING_H
 
 /**
- * The settings of one training: the learning rate and the weight decay that
- * apply to every group that takes the weight decay, and the two limits of
- * the early stopping: how many epochs without a better loss are allowed,
- * and how many epochs there are at most.
+ * The settings of one training: the learning rate of every group, the weight
+ * decay of each group that takes it, and the two limits of the early stopping:
+ * how many epochs without a better loss are allowed, and how many epochs there
+ * are at most.
  *
  * `training_create()` copies this value, so the caller keeps its own copy.
  */
@@ -57,7 +57,10 @@ struct training_settings {
   /**
    * The weight decay of every group that takes it, set at create: finite and
    * not negative. A group that does not take the weight decay steps with 0
-   * instead, as `training_add()` chooses.
+   * instead, as `training_add_group()` chooses.
+   *
+   * The learning rate times the weight decay is at most 1: a step multiplies a
+   * parameter by 1 minus this product, so a larger one would turn its sign.
    *
    * @var double weight_decay.
    */
@@ -96,7 +99,7 @@ struct training;
  *
  * The settings are copied, so the caller may change or free its own copy
  * after the call. The training is not started: groups are added with
- * `training_add()`, and `training_start()` allocates everything the training
+ * `training_add_group()`, and `training_start()` allocates everything the training
  * needs.
  *
  * @param const struct training_settings *settings
@@ -106,8 +109,9 @@ struct training;
  * @return struct training*
  *   The new training, which `training_destroy()` frees. NULL when `settings`
  *   is NULL, when the learning rate is not finite or is 0 or negative, when
- *   the weight decay is not finite or is negative, when `patience` or
- *   `max_epochs` is below 1, or when the memory is missing.
+ *   the weight decay is not finite or is negative, when their product is above
+ *   1, when `patience` or `max_epochs` is below 1, or when the memory is
+ *   missing.
  */
 struct training *training_create(const struct training_settings *settings);
 
@@ -126,14 +130,19 @@ void training_destroy(struct training *training);
 /**
  * Add one group of parameters to a training that is not started yet.
  *
- * The parameters stay the caller's: the training writes into them only in
- * `training_step()`. The group steps in the order the groups were added.
+ * The parameters stay the caller's. The library keeps the pointer, so the array
+ * has to stay in its place until the training is destroyed. The training writes
+ * into it only in `training_step()` and in `training_finish_with_best()`. The groups step
+ * in the order they were added.
+ *
+ * Two groups must not share values, because a shared value would be stepped
+ * twice. To find that out, this call goes once through the new group and through
+ * each group that was added before.
  *
  * @param struct training *training
  *   The training, not started yet.
  * @param double *parameters
- *   The group's parameters, `parameter_count` values. Adding the same pointer
- *   twice is refused.
+ *   The group's parameters, `parameter_count` values.
  * @param int parameter_count
  *   The number of parameter values in the group; at least 1. The total over
  *   all groups must fit into an `int`.
@@ -144,10 +153,11 @@ void training_destroy(struct training *training);
  * @return int
  *   0 on success, 1 when `training` or `parameters` is NULL, when the count
  *   is below 1 or the total would pass `INT_MAX`, when `use_weight_decay` is
- *   neither 0 nor 1, when the training is already started, or when the
- *   parameters were added before. Nothing changes on a refusal.
+ *   neither 0 nor 1, when the training is already started, when the
+ *   parameters overlap a group that was added before, or when the memory is
+ *   missing. Nothing changes on a refusal.
  */
-int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay);
+int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay);
 
 /**
  * Complete the list of groups and allocate everything the training needs.
@@ -171,74 +181,76 @@ int training_add(struct training *training, double *parameters, int parameter_co
 int training_start(struct training *training);
 
 /**
- * Give the gradient buffer of one group for one example.
+ * Begin the gradient of one example for one group, and give the buffer for it.
  *
- * The caller fills every value of the buffer, then calls
- * `training_add_gradients()` for the group. A call makes the buffer fresh:
- * the next `training_add_gradients()` may consume it once, and a second
- * `training_add_gradients()` without a new call here is refused.
- * `training_step()` refuses until the gradient is added. The buffer
- * starts at zero from `training_start()` and is not zeroed again by this
- * call, so the caller must write every value.
+ * The caller writes every value of the buffer, then calls
+ * `training_add_gradient()` for the group, once. Until then `training_step()`
+ * refuses. The buffer still holds the last example's values, because this call
+ * doesn't set it to zero again.
  *
  * @param struct training *training
- *   The training, started.
+ *   The training, started and not finished.
  * @param int group_index
  *   The group, counted from 0 in the order the groups were added.
  *
  * @return double*
- *   The group's gradient buffer, `parameter_count` values, or NULL when
- *   `training` is NULL, the training is not started, or the index is
- *   outside the list.
+ *   The group's gradient buffer, `parameter_count` values, which stays the
+ *   library's. NULL when `training` is NULL, the training is not started, is
+ *   already finished or was ended by a failed step, or the index is outside the
+ *   list.
  */
-double *training_gradient(struct training *training, int group_index);
+double *training_begin_gradient(struct training *training, int group_index);
 
 /**
  * Add one example's gradient of a group to the group's sum.
  *
  * The gradient is the one the caller wrote into the buffer from
- * `training_gradient()` for this group, in the order the examples come. The
+ * `training_begin_gradient()` for this group, in the order the examples come. The
  * first example of a batch sets the sum to zero before it is added, so the
- * array of `training_step_gradient()` ends here. `training_step()` divides
+ * array of `training_last_step_gradient()` ends here. `training_step()` divides
  * the sum.
  *
  * @param struct training *training
- *   The training, started.
+ *   The training, started and not finished.
  * @param int group_index
  *   The group, counted from 0 in the order the groups were added.
  *
  * @return int
- *   0 on success, 1 when `training` is NULL, the training is not started,
- *   the index is outside the list, or the gradient was not made fresh by
- *   `training_gradient()` since the last `training_add_gradients()` for this
- *   group. Nothing changes on a refusal.
+ *   0 on success, 1 when `training` is NULL, the training is not started, is
+ *   already finished or was ended by a failed step, the index is outside the
+ *   list, or the group has no gradient that `training_begin_gradient()` began
+ *   and that was not added yet. Nothing changes on a refusal.
  */
-int training_add_gradients(struct training *training, int group_index);
+int training_add_gradient(struct training *training, int group_index);
 
 /**
  * Divide each group's sum and take one AdamW step on each group.
  *
  * The groups step in the order they were added. For each group the sum is
  * divided by `divisor` in place, and `adamw_step()` takes one step on the
- * group's parameters with it. `training_step_gradient()` gives it until the
- * next batch begins.
- * Every group must have had a gradient added in the current batch.
+ * group's parameters with it. `training_last_step_gradient()` gives it until the
+ * next batch begins. Every group must have had a gradient added in the current
+ * batch.
+ *
+ * A step fails when a value of a divided sum is not finite, and no group has
+ * stepped then; or when `adamw_step()` refuses a group, and the groups before it
+ * have stepped. A failed step ends the training: `training_goes_on()` returns 0,
+ * and gradients, steps and epochs are refused. `training_finish_with_best()`
+ * still gives the best parameters back.
  *
  * @param struct training *training
- *   The training, started.
+ *   The training, started and not finished.
  * @param double divisor
  *   What each sum is divided by: the batch size, as a double. It must be
  *   finite and positive.
  *
  * @return int
- *   0 on success, 1 when `training` is NULL, the training is not started,
- *   `divisor` is not finite or is 0 or negative, a group has no gradient in
- *   the current batch, or a group's gradient was made fresh by
- *   `training_gradient()` and not added with `training_add_gradients()`.
- *   A refusal before the stepping loop changes nothing, and the caller can
- *   still add a waiting gradient and step again. If `adamw_step()` refuses,
- *   the groups before it are already stepped, and the training has to be
- *   destroyed.
+ *   0 on success, 1 when `training` is NULL, the training is not started or is
+ *   already finished, `divisor` is not finite or is 0 or negative, a group has
+ *   no gradient in the current batch, or a group has a gradient that
+ *   `training_begin_gradient()` began and that was not added yet. Nothing
+ *   changes on these refusals, and the caller can add what is missing and step
+ *   again. It is also 1 when the step fails, or when one has failed before.
  *
  * @see https://arxiv.org/abs/1711.05101
  *   Loshchilov and Hutter, 2019, algorithm 2.
@@ -260,19 +272,18 @@ int training_step(struct training *training, double divisor);
  *
  * @return const double*
  *   The group's `parameter_count` values, which stay the library's and as they
- *   are until the group's next `training_add_gradients()`. NULL when
+ *   are until the group's next `training_add_gradient()`. NULL when
  *   `training` is NULL, the training is not started, the index is outside
  *   the list, or the group has had no step since its last gradient.
  */
-const double *training_step_gradient(const struct training *training, int group_index);
+const double *training_last_step_gradient(const struct training *training, int group_index);
 
 /**
  * Tell whether another epoch comes.
  *
- * The training goes on while it is started, not finished, fewer than
- * `max_epochs` epochs have been counted, and fewer than `patience`
- * epochs since the best loss have been counted. A training that is not
- * started, or is finished, does not go on.
+ * The training goes on while it is started, not finished, no step has failed,
+ * fewer than `max_epochs` epochs have been counted, and fewer than `patience`
+ * epochs since the best loss have been counted.
  *
  * @param const struct training *training
  *   The training.
@@ -294,11 +305,9 @@ int training_goes_on(const struct training *training);
  * the loss on the held-out examples. A loss is the best when it is
  * finite and strictly below every earlier one: an equal loss is not
  * better, and neither is one that is not a number or is infinite, of
- * either sign, because only a finite loss below the best so far
- * replaces it. A
- * better loss copies every group's parameters into its best-parameters
- * array and resets the count of epochs since the best; any other loss
- * increases that count by one.
+ * either sign. A better loss copies every group's parameters into its
+ * best-parameters array and resets the count of epochs since the best; any
+ * other loss increases that count by one.
  *
  * @param struct training *training
  *   The training, started and not finished.
@@ -307,9 +316,10 @@ int training_goes_on(const struct training *training);
  *
  * @return int
  *   0 on success, 1 when `training` is NULL, the training is not
- *   started, the training is already finished, or no epoch is left:
- *   `max_epochs` epochs have been counted, or `patience` epochs since
- *   the best loss have been counted. Nothing changes on a refusal.
+ *   started, is already finished or was ended by a failed step, no epoch is
+ *   left, because `max_epochs` epochs or `patience` epochs since the best loss
+ *   have been counted, or a group has a gradient that waits to be added or
+ *   stepped: it would count for the next epoch. Nothing changes on a refusal.
  *
  * @see https://www.deeplearningbook.org/contents/regularization.html
  *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
@@ -321,10 +331,14 @@ int training_add_epoch(struct training *training, double loss);
  *
  * Every group's best-parameters array is copied back into the caller's
  * parameters, bit for bit, and the training is marked finished:
- * `training_goes_on()` then returns 0 and `training_add_epoch()` is
- * refused. A refusal changes nothing, and when no epoch was the best
- * the parameters are left as they are and the training is not marked
- * finished, so a later epoch can still become the best.
+ * `training_goes_on()` then returns 0, and gradients, steps and epochs are
+ * refused, so the best parameters stay. `training_last_step_gradient()` still
+ * gives the gradient of the last step.
+ *
+ * A refusal changes nothing. When no epoch was the best, the parameters stay as
+ * they are and the training isn't finished, so a later epoch can still become
+ * the best. After a failed step no later epoch comes: `training_destroy()` is
+ * all that is left then.
  *
  * @param struct training *training
  *   The training, started and not finished.
@@ -337,7 +351,7 @@ int training_add_epoch(struct training *training, double loss);
  * @see https://www.deeplearningbook.org/contents/regularization.html
  *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
  */
-int training_finish(struct training *training);
+int training_finish_with_best(struct training *training);
 
 /**
  * Give the number of parameters of all groups of a training.
@@ -347,7 +361,7 @@ int training_finish(struct training *training);
  *
  * @return int
  *   The sum of the groups' counts, or 0 for a NULL training or a training
- *   with no groups.
+ *   with no groups. Nothing is logged.
  */
 int training_count_parameters(const struct training *training);
 
