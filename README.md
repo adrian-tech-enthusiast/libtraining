@@ -246,14 +246,14 @@ Each function is described in [`include/training.h`](include/training.h).
 
 | Function | What it does |
 |---|---|
-| `struct training *training_create(const struct training_settings *settings)` | Creates a training with no groups, copying the settings; NULL for bad settings or when the memory is missing. |
+| `struct training* training_create(const struct training_settings *settings)` | Creates a training with no groups, copying the settings; NULL for bad settings or when the memory is missing. |
 | `void training_destroy(struct training *training)` | Frees the training; NULL does nothing. The parameters stay the caller's. |
 | `int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay)` | Adds a group of `parameter_count` parameters; 1 means it takes the settings' weight decay, 0 means it steps with 0. |
 | `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
-| `double *training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. Every value of it is 0, so you write only the others. NULL while the group's last gradient isn't added yet. |
+| `double* training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. Every value of it is 0, so you write only the others. NULL while the group's last gradient isn't added yet. |
 | `int training_add_gradient(struct training *training, int group_index)` | Adds the gradient that was begun to the group's sum. |
 | `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. Every group needs the same number of gradients. The next batch starts at 0. A step that fails, because `adamw_step()` refuses a gradient or a parameter, ends the training. |
-| `const double *training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
+| `const double* training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
 | `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. |
 | `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better. An epoch without a step is counted like every other. |
 | `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
@@ -266,7 +266,26 @@ opaque:
 the library keeps the groups, the sums, the gradient buffers and the AdamW
 states, and frees them all in `training_destroy()`.
 
-### From version 1 to version 2
+## How it is built
+
+Each file of `src/` is one part, and each one calls only those above it:
+
+| File | What it does |
+|---|---|
+| `refusal.c` | logs why a call is refused |
+| `arguments.c` | looks at what a caller gives: the settings, a group, the divisor of a step |
+| `group.c` | has one group: its memory, the sum of its gradients, its step and its best parameters |
+| `state.c` | knows which calls a training allows now |
+| `setup.c` | makes a training: creates it, adds its groups, starts it and frees it |
+| `batch.c` | takes the gradients of a batch, and its step |
+| `epoch.c` | counts the epochs, says when to stop, and brings the best parameters back |
+
+So `training_step()` in `batch.c` asks `state.c` if the training still takes a step, and
+`arguments.c` if the divisor is a right one. It looks itself if each group has the same number of
+gradients, and if none is waiting. Then `group.c` divides the sum of each group and lets libadamw
+take the step. When one of the answers is no, `refusal.c` logs why, and the call returns 1.
+
+## From version 1 to version 2
 
 A training whose calls were all right gives the same bits as before. Five
 functions have a new name, and the compiler finds each place:

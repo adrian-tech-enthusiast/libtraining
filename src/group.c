@@ -1,14 +1,21 @@
 /**
- * @file training_group.c
+ * @file group.c
  * @brief One group of parameters: its memory, the sum of its gradients, its step,
  *   and the copy of its best parameters.
  */
 
+#include <float.h>
 #include <stddef.h>
 #include <string.h>
 #include <adamw.h>
 #include <allocator.h>
-#include "training_group.h"
+#include "group.h"
+
+/**
+ * What this file assumes about the machine. A compiler that has it otherwise stops here
+ * with the message.
+ */
+_Static_assert(DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "libtraining needs the usual double of 64 bits (IEEE 754): its results depend on how that rounds");
 
 /**
  * Set every value of an array to zero again.
@@ -71,30 +78,8 @@ static void training_copy_array(double *destination, const double *values, int c
   memcpy(destination, values, byte_count);
 }
 
-/**
- * Tell whether a pointer is the address of one of an array's values.
- *
- * @param const double *values
- *   The array.
- * @param int count
- *   How many values it holds.
- * @param const double *address
- *   The pointer.
- *
- * @return int
- *   1 when it is, otherwise 0.
- */
-static int training_array_holds_address(const double *values, int count, const double *address) {
-  for (int i = 0; i < count; i++) {
-    if (&values[i] == address) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /** {@inheritdoc} */
-void training_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
+void training_internal_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
   group->parameters = parameters;
   group->parameter_count = parameter_count;
   group->use_weight_decay = use_weight_decay;
@@ -108,13 +93,10 @@ void training_group_initialize(struct training_group *group, double *parameters,
 }
 
 /** {@inheritdoc} */
-int training_group_overlaps(const struct training_group *group, const double *parameters, int parameter_count) {
-  // Two arrays overlap when the start of one is a value of the other. C defines
-  // == for any two pointers, but < only inside one array.
-  if (training_array_holds_address(group->parameters, group->parameter_count, parameters)) {
-    return 1;
-  }
-  return training_array_holds_address(parameters, parameter_count, group->parameters);
+int training_internal_group_overlaps(const struct training_group *group, const double *parameters, int parameter_count) {
+  size_t group_size = (size_t)group->parameter_count * sizeof(double);
+  size_t size = (size_t)parameter_count * sizeof(double);
+  return allocator_blocks_overlap(group->parameters, group_size, parameters, size);
 }
 
 /**
@@ -151,7 +133,7 @@ static int training_group_allocate_arrays(struct training_group *group) {
  *   The state, which `adamw_state_destroy()` frees, or NULL when the memory is
  *   missing.
  */
-static struct adamw_state *training_group_create_state(const struct training_group *group, const struct training_settings *settings) {
+static struct adamw_state* training_group_create_state(const struct training_group *group, const struct training_settings *settings) {
   struct adamw_settings group_settings = {.learning_rate = settings->learning_rate, .weight_decay = 0.0};
   if (group->use_weight_decay != 0) {
     group_settings.weight_decay = settings->weight_decay;
@@ -160,7 +142,7 @@ static struct adamw_state *training_group_create_state(const struct training_gro
 }
 
 /** {@inheritdoc} */
-int training_group_allocate_workspace(struct training_group *group, const struct training_settings *settings) {
+int training_internal_group_allocate_workspace(struct training_group *group, const struct training_settings *settings) {
   if (training_group_allocate_arrays(group) != 0) {
     return 1;
   }
@@ -172,7 +154,7 @@ int training_group_allocate_workspace(struct training_group *group, const struct
 }
 
 /** {@inheritdoc} */
-void training_group_free_workspace(struct training_group *group) {
+void training_internal_group_free_workspace(struct training_group *group) {
   allocator_free(group->gradient_sum);
   group->gradient_sum = NULL;
   allocator_free(group->gradient);
@@ -196,14 +178,14 @@ static void training_group_begin_batch(struct training_group *group) {
 }
 
 /** {@inheritdoc} */
-double *training_group_begin_gradient(struct training_group *group) {
+double* training_internal_group_begin_gradient(struct training_group *group) {
   training_zero_array(group->gradient, group->parameter_count);
   group->has_waiting_gradient = 1;
   return group->gradient;
 }
 
 /** {@inheritdoc} */
-void training_group_add_gradient(struct training_group *group) {
+void training_internal_group_add_gradient(struct training_group *group) {
   if (group->gradient_count == 0) {
     training_group_begin_batch(group);
   }
@@ -213,7 +195,7 @@ void training_group_add_gradient(struct training_group *group) {
 }
 
 /** {@inheritdoc} */
-int training_group_step(struct training_group *group, double divisor) {
+int training_internal_group_step(struct training_group *group, double divisor) {
   training_divide_array(group->gradient_sum, group->parameter_count, divisor);
   if (adamw_step(group->state, group->parameters, group->gradient_sum) != 0) {
     return 1;
@@ -224,11 +206,11 @@ int training_group_step(struct training_group *group, double divisor) {
 }
 
 /** {@inheritdoc} */
-void training_group_save_parameters(struct training_group *group) {
+void training_internal_group_save_parameters(struct training_group *group) {
   training_copy_array(group->best_parameters, group->parameters, group->parameter_count);
 }
 
 /** {@inheritdoc} */
-void training_group_restore_parameters(struct training_group *group) {
+void training_internal_group_restore_parameters(struct training_group *group) {
   training_copy_array(group->parameters, group->best_parameters, group->parameter_count);
 }

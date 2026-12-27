@@ -117,7 +117,7 @@ struct training;
  *   is 1 or above, when `patience` or `max_epochs` is below 1, or when the memory
  *   is missing.
  */
-struct training *training_create(const struct training_settings *settings);
+struct training* training_create(const struct training_settings *settings);
 
 /**
  * Free the memory associated to a training.
@@ -140,8 +140,7 @@ void training_destroy(struct training *training);
  * in the order they were added.
  *
  * Two groups must not share values, because a shared value would be stepped
- * twice. To find that out, this call goes once through the new group and through
- * each group that was added before.
+ * twice.
  *
  * @param struct training *training
  *   The training, not started yet.
@@ -208,7 +207,7 @@ int training_start(struct training *training);
  *   list, or the group has a gradient that was begun and not added yet. Nothing
  *   changes on a refusal.
  */
-double *training_begin_gradient(struct training *training, int group_index);
+double* training_begin_gradient(struct training *training, int group_index);
 
 /**
  * Add one example's gradient of a group to the group's sum.
@@ -287,7 +286,7 @@ int training_step(struct training *training, double divisor);
  *   `training` is NULL, the training is not started, the index is outside
  *   the list, or the group has had no step since its last gradient.
  */
-const double *training_last_step_gradient(const struct training *training, int group_index);
+const double* training_last_step_gradient(const struct training *training, int group_index);
 
 /**
  * Tell whether another epoch comes.
