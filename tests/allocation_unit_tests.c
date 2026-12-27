@@ -50,6 +50,29 @@ static int check_request_count(void) {
 }
 
 /**
+ * Check that a fourth group takes the room that the list of groups has already.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_room_for_a_group(void) {
+  const struct allocator_counter *counter = test_memory_counter();
+  struct training_fixture fixture;
+  if (fixture_create(&fixture, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  double values[1] = {5.0};
+  size_t first_count = allocator_counter_calls(counter);
+  int status = training_add_group(fixture.training, values, 1, 1);
+  size_t last_count = allocator_counter_calls(counter);
+  int parameter_count = training_count_parameters(fixture.training);
+  int failures = unit_test_report("training_add_group()", status == 0 && parameter_count == 9, "it takes a fourth group");
+  failures += unit_test_report("training_add_group()", last_count == first_count, "it asks for no memory while there is room");
+  fixture_destroy(&fixture);
+  return failures;
+}
+
+/**
  * Check that a training and a group without memory are refused, and that the same
  * group is taken when there is memory again.
  *
@@ -133,6 +156,7 @@ static int check_end_without_memory(size_t request) {
 /** {@inheritdoc} */
 int run_allocation_unit_tests(void) {
   int failures = check_request_count();
+  failures += check_room_for_a_group();
   failures += check_setup_without_memory();
   for (size_t request = 1; request <= START_REQUESTS; request++) {
     failures += check_start_without_memory(request);
