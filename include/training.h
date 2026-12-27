@@ -127,7 +127,8 @@ void training_destroy(struct training *training);
  * Add one group of parameters to a training that is not started yet.
  *
  * The parameters stay the caller's: the training writes into them only in
- * `training_step()`. The group steps in the order the groups were added.
+ * `training_step()` and in `training_finish()`. The group steps in the order the
+ * groups were added.
  *
  * @param struct training *training
  *   The training, not started yet.
@@ -144,8 +145,9 @@ void training_destroy(struct training *training);
  * @return int
  *   0 on success, 1 when `training` or `parameters` is NULL, when the count
  *   is below 1 or the total would pass `INT_MAX`, when `use_weight_decay` is
- *   neither 0 nor 1, when the training is already started, or when the
- *   parameters were added before. Nothing changes on a refusal.
+ *   neither 0 nor 1, when the training is already started, when the
+ *   parameters were added before, or when the memory is missing. Nothing
+ *   changes on a refusal.
  */
 int training_add(struct training *training, double *parameters, int parameter_count, int use_weight_decay);
 
@@ -325,6 +327,9 @@ int training_add_epoch(struct training *training, double loss);
  * refused. A refusal changes nothing, and when no epoch was the best
  * the parameters are left as they are and the training is not marked
  * finished, so a later epoch can still become the best.
+ *
+ * A finished training still takes gradients and steps. A later
+ * `training_step()` changes the parameters that this call gave back.
  *
  * @param struct training *training
  *   The training, started and not finished.
