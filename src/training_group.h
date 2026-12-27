@@ -10,6 +10,7 @@
 #ifndef TRAINING_GROUP_H
 #define TRAINING_GROUP_H
 
+#include <stddef.h>
 #include <adamw.h>
 #include "../include/training.h"
 
@@ -71,11 +72,11 @@ struct training_group {
   struct adamw_state *state;
 
   /**
-   * 1 when a gradient was added for this group in the current batch.
+   * How many gradients were added for this group in the current batch.
    *
-   * @var int has_gradient.
+   * @var size_t gradient_count.
    */
-  int has_gradient;
+  size_t gradient_count;
 
   /**
    * 1 from `training_begin_gradient()` to the `training_add_gradient()` that
@@ -155,19 +156,6 @@ void training_group_free_workspace(struct training_group *group);
 void training_group_add_gradient(struct training_group *group);
 
 /**
- * Tell whether every value of a group's mean gradient is finite.
- *
- * @param const struct training_group *group
- *   The group, with a gradient in the current batch.
- * @param double divisor
- *   What the sum is divided by, finite and positive.
- *
- * @return int
- *   1 when each is, otherwise 0.
- */
-int training_group_mean_is_finite(const struct training_group *group, double divisor);
-
-/**
  * Take one AdamW step on one group, with the mean gradient of its batch.
  *
  * @param struct training_group *group
@@ -177,7 +165,8 @@ int training_group_mean_is_finite(const struct training_group *group, double div
  *   What the sum is divided by, finite and positive.
  *
  * @return int
- *   0 on success, 1 when `adamw_step()` refuses.
+ *   0 on success, 1 when `adamw_step()` refuses. The parameters stay as they are
+ *   then.
  */
 int training_group_step(struct training_group *group, double divisor);
 

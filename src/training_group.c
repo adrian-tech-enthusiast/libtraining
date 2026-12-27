@@ -1,4 +1,9 @@
-#include <math.h>
+/**
+ * @file training_group.c
+ * @brief One group of parameters: its memory, the sum of its gradients, its step,
+ *   and the copy of its best parameters.
+ */
+
 #include <stddef.h>
 #include <string.h>
 #include <adamw.h>
@@ -6,7 +11,7 @@
 #include "training_group.h"
 
 /**
- * Set every value of an array to zero.
+ * Set every value of an array to zero again.
  *
  * @param double *values
  *   The array to clear.
@@ -88,25 +93,6 @@ static int training_array_holds_address(const double *values, int count, const d
   return 0;
 }
 
-/**
- * Allocate an array of zeros.
- *
- * @param int count
- *   How many values it holds, at least 1.
- *
- * @return double*
- *   The array, which `allocator_free()` frees, or NULL when the memory is
- *   missing.
- */
-static double *training_allocate_zeros(int count) {
-  double *values = allocator_allocate((size_t)count, sizeof(double));
-  if (values == NULL) {
-    return NULL;
-  }
-  training_zero_array(values, count);
-  return values;
-}
-
 /** {@inheritdoc} */
 void training_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
   group->parameters = parameters;
@@ -116,7 +102,7 @@ void training_group_initialize(struct training_group *group, double *parameters,
   group->gradient = NULL;
   group->best_parameters = NULL;
   group->state = NULL;
-  group->has_gradient = 0;
+  group->gradient_count = 0;
   group->has_waiting_gradient = 0;
   group->has_step_gradient = 0;
 }
@@ -142,9 +128,10 @@ int training_group_overlaps(const struct training_group *group, const double *pa
  *   stay with the group then.
  */
 static int training_group_allocate_arrays(struct training_group *group) {
-  group->gradient_sum = training_allocate_zeros(group->parameter_count);
-  group->gradient = training_allocate_zeros(group->parameter_count);
-  group->best_parameters = training_allocate_zeros(group->parameter_count);
+  size_t count = (size_t)group->parameter_count;
+  group->gradient_sum = allocator_allocate_zeroed(count, sizeof(double));
+  group->gradient = allocator_allocate_zeroed(count, sizeof(double));
+  group->best_parameters = allocator_allocate_zeroed(count, sizeof(double));
   if (group->gradient_sum == NULL || group->gradient == NULL || group->best_parameters == NULL) {
     return 1;
   }
@@ -165,11 +152,11 @@ static int training_group_allocate_arrays(struct training_group *group) {
  *   missing.
  */
 static struct adamw_state *training_group_create_state(const struct training_group *group, const struct training_settings *settings) {
-  double weight_decay = 0.0;
+  struct adamw_settings group_settings = {.learning_rate = settings->learning_rate, .weight_decay = 0.0};
   if (group->use_weight_decay != 0) {
-    weight_decay = settings->weight_decay;
+    group_settings.weight_decay = settings->weight_decay;
   }
-  return adamw_state_create(group->parameter_count, settings->learning_rate, weight_decay);
+  return adamw_state_create(group->parameter_count, &group_settings);
 }
 
 /** {@inheritdoc} */
@@ -210,23 +197,12 @@ static void training_group_begin_batch(struct training_group *group) {
 
 /** {@inheritdoc} */
 void training_group_add_gradient(struct training_group *group) {
-  if (group->has_gradient == 0) {
+  if (group->gradient_count == 0) {
     training_group_begin_batch(group);
   }
   training_add_array(group->gradient_sum, group->gradient, group->parameter_count);
-  group->has_gradient = 1;
+  group->gradient_count = group->gradient_count + 1;
   group->has_waiting_gradient = 0;
-}
-
-/** {@inheritdoc} */
-int training_group_mean_is_finite(const struct training_group *group, double divisor) {
-  for (int i = 0; i < group->parameter_count; i++) {
-    double mean = group->gradient_sum[i] / divisor;
-    if (!isfinite(mean)) {
-      return 0;
-    }
-  }
-  return 1;
 }
 
 /** {@inheritdoc} */
@@ -235,7 +211,7 @@ int training_group_step(struct training_group *group, double divisor) {
   if (adamw_step(group->state, group->parameters, group->gradient_sum) != 0) {
     return 1;
   }
-  group->has_gradient = 0;
+  group->gradient_count = 0;
   group->has_step_gradient = 1;
   return 0;
 }
