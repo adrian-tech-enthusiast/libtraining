@@ -113,12 +113,12 @@ The tests also need libtest and libprng.
 The newest version is on the
 [releases page](https://github.com/adrian-tech-enthusiast/libtraining/releases).
 Install the three libraries above first. These commands then install
-version 2.1.0:
+version 2.2.0:
 
 1. Download the library and its header:
 
    ```bash
-   VERSION=v2.1.0
+   VERSION=v2.2.0
    sudo curl -fL https://raw.githubusercontent.com/adrian-tech-enthusiast/libtraining/$VERSION/include/training.h -o /usr/local/include/training.h
    sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so -o /usr/local/lib/libtraining.so
    ```
