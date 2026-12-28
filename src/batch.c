@@ -28,36 +28,17 @@ static int group_index_is_valid(const struct training *training, int group_index
   return 1;
 }
 
-/**
- * Find one group, and log why there is none.
- *
- * @param struct training *training
- *   The training.
- * @param int group_index
- *   The group, counted from 0.
- *
- * @return struct training_group*
- *   The group, which stays the training's, or NULL when the index is outside
- *   the list.
- */
-static struct training_group* find_group(struct training *training, int group_index) {
-  if (!group_index_is_valid(training, group_index)) {
-    return NULL;
-  }
-  return &training->groups[group_index];
-}
-
 /** {@inheritdoc} */
 double* training_begin_gradient(struct training *training, int group_index) {
   if (!training_internal_learning_is_allowed(training)) {
     return NULL;
   }
-  struct training_group *group = find_group(training, group_index);
-  if (group == NULL) {
+  if (!group_index_is_valid(training, group_index)) {
     return NULL;
   }
+  struct training_group *group = &training->groups[group_index];
   if (group->has_waiting_gradient != 0) {
-    training_internal_log_refusal("a gradient was begun and not added");
+    training_internal_log_refusal(TRAINING_INTERNAL_WAITING_GRADIENT);
     return NULL;
   }
   return training_internal_group_begin_gradient(group);
@@ -68,10 +49,10 @@ int training_add_gradient(struct training *training, int group_index) {
   if (!training_internal_learning_is_allowed(training)) {
     return 1;
   }
-  struct training_group *group = find_group(training, group_index);
-  if (group == NULL) {
+  if (!group_index_is_valid(training, group_index)) {
     return 1;
   }
+  struct training_group *group = &training->groups[group_index];
   if (group->has_waiting_gradient == 0) {
     return training_internal_refuse("no gradient was begun");
   }
@@ -131,14 +112,14 @@ static int step_is_allowed(const struct training *training, double divisor) {
   if (!training_internal_learning_is_allowed(training)) {
     return 0;
   }
-  if (!training_internal_divisor_is_valid(divisor)) {
+  if (!training_internal_step_divisor_is_valid(divisor)) {
     return 0;
   }
   if (!all_groups_have_gradient(training)) {
     return training_internal_answer_no("a group has no gradient");
   }
   if (training_internal_has_waiting_gradient(training)) {
-    return training_internal_answer_no("a gradient was begun and not added");
+    return training_internal_answer_no(TRAINING_INTERNAL_WAITING_GRADIENT);
   }
   if (!groups_have_equal_counts(training)) {
     return training_internal_answer_no("the groups have different numbers of gradients");
@@ -147,24 +128,47 @@ static int step_is_allowed(const struct training *training, double divisor) {
 }
 
 /**
- * Take one step on every group, in the order they were added, until one is refused.
+ * Divide the sum of every group.
  *
  * @param struct training *training
  *   The training, where every group has a gradient.
  * @param double divisor
  *   What each sum is divided by, finite and positive.
+ */
+static void divide_sums(struct training *training, double divisor) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    training_internal_group_divide_sum(&training->groups[i], divisor);
+  }
+}
+
+/**
+ * Tell whether `adamw_step()` takes every group as it is now.
+ *
+ * @param const struct training *training
+ *   The training, with its divided sums.
  *
  * @return int
- *   0 on success, 1 when `adamw_step()` refuses a group. The groups before it have
- *   stepped then, and the groups after it haven't.
+ *   1 when it does, otherwise 0.
  */
-static int step_groups(struct training *training, double divisor) {
+static int all_groups_can_step(const struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
-    if (training_internal_group_step(&training->groups[i], divisor) != 0) {
-      return 1;
+    if (!training_internal_group_can_step(&training->groups[i])) {
+      return 0;
     }
   }
-  return 0;
+  return 1;
+}
+
+/**
+ * Take one step on every group, in the order they were added.
+ *
+ * @param struct training *training
+ *   The training, where every group can step.
+ */
+static void step_groups(struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    training_internal_group_step(&training->groups[i]);
+  }
 }
 
 /** {@inheritdoc} */
@@ -172,16 +176,25 @@ int training_step(struct training *training, double divisor) {
   if (!step_is_allowed(training, divisor)) {
     return 1;
   }
-  if (step_groups(training, divisor) != 0) {
+  divide_sums(training, divisor);
+
+  // Every group is asked before the first one moves. So a step moves all of them or none.
+  if (!all_groups_can_step(training)) {
     training->has_failed_step = 1;
-    return training_internal_refuse("adamw_step() refused a gradient or a parameter");
+    return training_internal_refuse("adamw_step() refuses a gradient or a parameter");
   }
+  step_groups(training);
   return 0;
 }
 
 /** {@inheritdoc} */
+int training_has_failed(const struct training *training) {
+  return training != NULL && training->has_failed_step != 0;
+}
+
+/** {@inheritdoc} */
 const double* training_last_step_gradient(const struct training *training, int group_index) {
-  if (!training_internal_use_is_allowed(training)) {
+  if (!training_internal_reading_is_allowed(training)) {
     return NULL;
   }
   if (!group_index_is_valid(training, group_index)) {
@@ -189,7 +202,6 @@ const double* training_last_step_gradient(const struct training *training, int g
   }
   const struct training_group *group = &training->groups[group_index];
   if (group->has_step_gradient == 0) {
-    training_internal_log_refusal("no step since the last gradient");
     return NULL;
   }
   return group->gradient_sum;

@@ -33,9 +33,11 @@ bit.
   step after the finish, and more. The return value says that the call was
   refused, and the reason goes to liblogger, which stays silent until your
   program asks for messages.
-- **A failed step ends the training:** when a gradient isn't a number, or is too
-  large for a step, `training_goes_on()` says no from then on. So your loop ends,
-  and `training_finish_with_best()` still brings the best parameters back.
+- **A step is whole, or it doesn't happen:** when a gradient isn't a number, or is
+  too large for a step, no group moves. Such a failed step ends the training:
+  `training_goes_on()` says no from then on, and `training_has_failed()` says why.
+  So your loop ends, and `training_finish_with_best()` still brings the best
+  parameters back.
 - **Your loop always ends:** an epoch that is refused in the middle of a batch
   counts as one that isn't better. So a mistake that repeats in each epoch uses
   up the patience, also when your program looks at no return value.
@@ -93,16 +95,16 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [3.2.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v3.2.0) or later | gives the memory, and lets your program replace where it comes from |
-| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.0.2](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.0.2) or later | takes one AdamW step on each group |
-| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.0.1](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.0.1) or later | logs why a call was refused, through the message interface |
+| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [3.2.2](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v3.2.2) or later | gives the memory, and lets your program replace where it comes from |
+| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.1.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.1.0) or later | takes one AdamW step on each group |
+| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.0.3](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.0.3) or later | logs why a call was refused, through the message interface |
 
 The build also needs this one, which is only a header. `.github/build.sh` fetches it. A program that
 uses libtraining doesn't need it:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [1.4.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v1.4.0) or later | answers small questions about numbers |
+| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [1.6.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v1.6.0) or later | answers small questions about numbers |
 
 The tests also need libtest and libprng.
 
@@ -281,10 +283,11 @@ Each function is described in [`include/training.h`](include/training.h).
 | `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
 | `double* training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. Every value of it is 0, so you write only the others. NULL while the group's last gradient isn't added yet. |
 | `int training_add_gradient(struct training *training, int group_index)` | Adds the gradient that was begun to the group's sum. |
-| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. Every group needs the same number of gradients. The next batch starts at 0. A step that fails, because `adamw_step()` refuses a gradient or a parameter, ends the training. |
-| `const double* training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins; NULL without one. |
-| `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. |
-| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better. An epoch without a step is counted like every other. |
+| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. Every group needs the same number of gradients. The next batch starts at 0. A refused step can be taken again when the batch is complete. A step that fails, because a gradient or a parameter is outside the limits of `adamw_step()`, moves no group and ends the training. |
+| `int training_has_failed(const struct training *training)` | Whether a step has failed, which ends the training: it tells a failed step from a refused one, for both of which `training_step()` returns 1. |
+| `const double* training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins. NULL when there is none, which is no error. |
+| `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. Gradients and steps are still taken after the last epoch, but no epoch can keep them. |
+| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better: complete the batch first. An epoch without a step is counted like every other. |
 | `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
 | `enum training_end training_run(struct training *training, const struct training_loop *loop)` | Runs the epochs with their batches until no epoch is left, and gives the model the best parameters back. It says how the training ended. |
 | `enum training_end training_run_batch(struct training *training, const struct training_loop *loop, size_t first, size_t count)` | Takes `count` examples from the place `first` of the loop's order as one batch, with its step, and counts no epoch: for a check of the gradients, or for your own loop. |
@@ -316,12 +319,14 @@ states, and frees them all in `training_destroy()`.
 | `TRAINING_END_COMPLETE` | Everything was done. It is 0. |
 | `TRAINING_END_REFUSED` | The call was refused, and none of your functions was called. |
 | `TRAINING_END_EXAMPLE_FAILED` | `add_example` returned something else than 0, or gave a divisor that is not finite or not positive. |
-| `TRAINING_END_STEP_FAILED` | The step was refused, or it failed. |
+| `TRAINING_END_STEP_FAILED` | The step failed: a gradient or a parameter is outside the limits of `adamw_step()`. No parameter has moved by it, and the training is over. |
 | `TRAINING_END_LOSS_FAILED` | `compute_loss` returned something else than 0, or left the training in the middle of a batch. |
 | `TRAINING_END_NO_BEST_EPOCH` | No epoch had a finite loss, so there are no best parameters. |
+| `TRAINING_END_STEP_REFUSED` | The step was refused: the examples left a group without a gradient, with another number of them, or with one that was begun and not added, or their divisors have an infinite sum. |
 
 After an example, a step or a loss has failed, `training_finish_with_best()` still gives the model
-the best parameters back, if an epoch was the best.
+the best parameters back, if an epoch was the best. Otherwise `training_destroy()` is all that is
+left.
 
 ## How it is built
 
@@ -332,16 +337,17 @@ Each file of `src/` is one part, and each one calls only those above it:
 | `refusal.c` | logs why a call is refused |
 | `arguments.c` | looks at what a caller gives: the settings, a group, the divisor of a step, a loop |
 | `group.c` | has one group: its memory, the sum of its gradients, its step and its best parameters |
-| `state.c` | knows which calls a training allows now |
+| `state.c` | knows how far a training is: started, finished, ended by a failed step, or in the middle of a batch |
 | `setup.c` | makes a training: creates it, adds its groups, starts it and frees it |
 | `batch.c` | takes the gradients of a batch, and its step |
 | `epoch.c` | counts the epochs, says when to stop, and brings the best parameters back |
 | `loop.c` | runs one batch, or a whole training, with the functions of `batch.c` and `epoch.c` |
 
-So `training_step()` in `batch.c` asks `state.c` if the training still takes a step, and
-`arguments.c` if the divisor is a right one. It looks itself if each group has the same number of
-gradients, and if none is waiting. Then `group.c` divides the sum of each group and lets libadamw
-take the step. When one of the answers is no, `refusal.c` logs why, and the call returns 1.
+So `training_step()` in `batch.c` asks `state.c` if the training still learns, and `arguments.c` if
+the divisor is a right one. What only this call needs, it looks at itself: each group has the same
+number of gradients, and none is waiting. When one of the answers is no, `refusal.c` logs why, and
+the call returns 1. Then `group.c` divides the sum of each group, and asks libadamw for each of them
+if it takes the step. Only when every answer is yes, the first group moves.
 
 ## From version 1 to version 2
 
@@ -371,7 +377,8 @@ them, so look at the return values:
   a gradient of zeros.
 - **`training_step()`** when a gradient isn't a number, or is larger than 1e154 in
   size: the parameters became NaN, or never moved again. The training ends now, as
-  the features above say. The groups before that one have had their step.
+  the features above say, and no group has moved. Before version 2.2.0, the groups
+  before that one had their step.
 - **`training_add_epoch()`** in the middle of a batch: the rest of the batch counted
   for the next epoch. The refused epoch counts as one that isn't better.
 - **Gradients and steps after the finish:** they changed the best parameters.

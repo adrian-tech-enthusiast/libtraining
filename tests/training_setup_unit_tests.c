@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <test.h>
 #include "../include/training.h"
+#include "case_name.h"
 #include "refusal_log.h"
 #include "training_fixture.h"
 #include "training_setup_unit_tests.h"
@@ -210,28 +211,33 @@ struct overlap_row {
 };
 
 /**
- * Add the group of one row. The group that it lies near is the second of two, so a
- * library that looks only at the first one is noticed.
+ * Add the group of one row to a training with two groups.
  *
  * @param const struct overlap_row *row
  *   The row.
+ * @param int neighbor_index
+ *   Which of the two it lies near, 0 or 1. So a library that looks at only one of them is
+ *   noticed.
  *
  * @return int
  *   The number of failed checks.
  */
-static int check_overlap_row(const struct overlap_row *row) {
+static int check_overlap_row(const struct overlap_row *row, int neighbor_index) {
   double values[8] = {0.0};
   double other_values[1] = {0.0};
   struct training *training = training_create(&fixture_settings);
-  int status = training_add_group(training, other_values, 1, 1);
-  status += training_add_group(training, &values[2], 4, 1);
-  int failures = unit_test_report("training_add_group() accepts the two groups before", status == 0, row->name);
+  int status = 0;
+  for (int i = 0; i < 2; i++) {
+    status += (i == neighbor_index) ? training_add_group(training, &values[2], 4, 1) : training_add_group(training, other_values, 1, 1);
+  }
+  struct case_name name = case_name_with_group(row->name, neighbor_index);
+  int failures = unit_test_report("training_add_group() accepts the two groups before", status == 0, name.text);
   status = training_add_group(training, &values[row->start], row->count, 1);
   training_destroy(training);
   if (row->is_refused == 0) {
-    return failures + unit_test_report("training_add_group() accepts", status == 0, row->name);
+    return failures + unit_test_report("training_add_group() accepts", status == 0, name.text);
   }
-  return failures + check_refusal("training_add_group() refuses", status == 1, "parameters overlap a group", row->name);
+  return failures + check_refusal("training_add_group() refuses", status == 1, "parameters overlap a group", name.text);
 }
 
 /**
@@ -252,7 +258,8 @@ static int check_overlaps(void) {
   };
   int failures = 0;
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-    failures += check_overlap_row(&rows[i]);
+    failures += check_overlap_row(&rows[i], 0);
+    failures += check_overlap_row(&rows[i], 1);
   }
   return failures;
 }

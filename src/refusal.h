@@ -10,6 +10,27 @@
 #define REFUSAL_H
 
 /**
+ * The reason of a call without a training. It and the three below stand here, because more than
+ * one place gives them.
+ */
+#define TRAINING_INTERNAL_NO_TRAINING "no training"
+
+/**
+ * The reason of a call that couldn't get its memory.
+ */
+#define TRAINING_INTERNAL_NO_MEMORY "no memory"
+
+/**
+ * The reason of a call that has to come before the start.
+ */
+#define TRAINING_INTERNAL_ALREADY_STARTED "training already started"
+
+/**
+ * The reason of a call that has to wait for `training_add_gradient()`.
+ */
+#define TRAINING_INTERNAL_WAITING_GRADIENT "a gradient was begun and not added"
+
+/**
  * Log a refusal. The text says which reason it was. The logger stays
  * silent until a program adds a destination, so a program that never
  * asks for messages sees nothing.

@@ -53,7 +53,7 @@ static void initialize(struct training *training, const struct training_settings
 static struct training* create_initialized(const struct training_settings *settings) {
   struct training *training = allocator_allocate(1, sizeof(*training));
   if (training == NULL) {
-    training_internal_log_refusal("no memory");
+    training_internal_log_refusal(TRAINING_INTERNAL_NO_MEMORY);
     return NULL;
   }
   initialize(training, settings);
@@ -159,13 +159,13 @@ static int has_group_that_overlaps(const struct training *training, const double
  */
 static int add_group_is_allowed(const struct training *training, const double *parameters, int parameter_count, int use_weight_decay) {
   if (training == NULL) {
-    return training_internal_answer_no("no training");
+    return training_internal_answer_no(TRAINING_INTERNAL_NO_TRAINING);
   }
   if (!training_internal_group_values_are_valid(parameters, parameter_count, use_weight_decay)) {
     return 0;
   }
   if (training->is_started != 0) {
-    return training_internal_answer_no("training already started");
+    return training_internal_answer_no(TRAINING_INTERNAL_ALREADY_STARTED);
   }
   if (!parameters_fit_an_int(training, parameter_count)) {
     return training_internal_answer_no("total would pass INT_MAX");
@@ -201,7 +201,7 @@ int training_add_group(struct training *training, double *parameters, int parame
   }
   struct training_group *groups = allocator_make_room(training->groups, training->group_count, &training->group_capacity, sizeof(*groups));
   if (groups == NULL) {
-    return training_internal_refuse("no memory");
+    return training_internal_refuse(TRAINING_INTERNAL_NO_MEMORY);
   }
   training->groups = groups;
   append_group(training, parameters, parameter_count, use_weight_decay);
@@ -219,10 +219,10 @@ int training_add_group(struct training *training, double *parameters, int parame
  */
 static int start_is_allowed(const struct training *training) {
   if (training == NULL) {
-    return training_internal_answer_no("no training");
+    return training_internal_answer_no(TRAINING_INTERNAL_NO_TRAINING);
   }
   if (training->is_started != 0) {
-    return training_internal_answer_no("training already started");
+    return training_internal_answer_no(TRAINING_INTERNAL_ALREADY_STARTED);
   }
   if (training->group_count == 0) {
     return training_internal_answer_no("no groups");
@@ -255,7 +255,7 @@ int training_start(struct training *training) {
     return 1;
   }
   if (allocate_workspaces(training) != 0) {
-    return training_internal_refuse("no memory");
+    return training_internal_refuse(TRAINING_INTERNAL_NO_MEMORY);
   }
   training->is_started = 1;
   return 0;

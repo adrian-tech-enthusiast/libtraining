@@ -33,19 +33,7 @@ static int has_epoch_left(const struct training *training) {
 
 /** {@inheritdoc} */
 int training_goes_on(const struct training *training) {
-  if (training == NULL) {
-    return 0;
-  }
-  if (training->is_started == 0) {
-    return 0;
-  }
-  if (training->is_finished != 0) {
-    return 0;
-  }
-  if (training->has_failed_step != 0) {
-    return 0;
-  }
-  return has_epoch_left(training);
+  return training_internal_still_learns(training) && has_epoch_left(training);
 }
 
 /**
@@ -141,7 +129,7 @@ int training_add_epoch(struct training *training, double loss) {
   if (!add_epoch_is_allowed(training)) {
     return 1;
   }
-  if (!training_internal_end_of_batch_is_valid(training)) {
+  if (!training_internal_leaving_batch_is_allowed(training)) {
     // It counts, so that the loop of a caller who looks at no status ends.
     count_other_epoch(training);
     return 1;
@@ -156,7 +144,7 @@ int training_add_epoch(struct training *training, double loss) {
 
 /** {@inheritdoc} */
 int training_finish_with_best(struct training *training) {
-  if (!training_internal_change_is_allowed(training)) {
+  if (!training_internal_restoring_is_allowed(training)) {
     return 1;
   }
   if (training->has_best == 0) {

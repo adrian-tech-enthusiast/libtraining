@@ -14,67 +14,55 @@
 #include "training_fixture.h"
 
 /**
- * How often a fixture asks for memory: once for the training, once for the list of
- * groups, and six times for each group at the start.
+ * The most groups with which a test waits for the list to grow.
  */
-#define SETUP_REQUESTS 2
-#define START_REQUESTS 18
+#define MOST_GROUPS 1000
 
 /**
- * How many groups the list has room for at first.
+ * More rounds than a short training has requests for memory. It is the end of a test whose
+ * training is never done.
  */
-#define FIRST_ROOM 16
+#define MOST_ROUNDS 1000
 
 /**
- * Check how often a training asks for memory, and that a step and an epoch never do.
+ * Check that nothing between the start and the end of a training asks for memory.
  *
  * @return int
  *   The number of failed checks.
  */
-static int check_request_count(void) {
+static int check_no_request_after_the_start(void) {
   const struct allocator_counter *counter = allocator_counter_of_program();
-  size_t first_count = allocator_counter_calls(counter);
   struct training_fixture fixture;
-  if (fixture_create(&fixture, &fixture_settings) != 0) {
+  if (fixture_start(&fixture, &fixture_settings) != 0) {
     return fixture_report_failure();
   }
-  size_t setup_count = allocator_counter_calls(counter);
-  int failures = unit_test_report("creating a training with three groups", setup_count - first_count == SETUP_REQUESTS, "it asks for memory 2 times");
-
-  int status = training_start(fixture.training);
   size_t start_count = allocator_counter_calls(counter);
-  failures += unit_test_report("training_start()", status == 0 && start_count - setup_count == START_REQUESTS, "it asks for memory 18 times");
-
-  status = fixture_step(&fixture, &fixture_gradients);
+  int status = fixture_step(&fixture, &fixture_gradients);
   status += training_add_epoch(fixture.training, 1.0);
   status += training_finish_with_best(fixture.training);
   size_t end_count = allocator_counter_calls(counter);
-  failures += unit_test_report("a step, an epoch and the finish", status == 0 && end_count == start_count, "they ask for no memory");
+  int failures = unit_test_report("a step, an epoch and the finish", status == 0 && end_count == start_count, "they ask for no memory");
   fixture_destroy(&fixture);
   return failures;
 }
 
 /**
- * Check that a fourth group takes the room that the list of groups has already.
+ * Count how often the start of a fixture asks for memory.
  *
- * @return int
- *   The number of failed checks.
+ * @return size_t
+ *   The number, or 0 when the fixture couldn't be made.
  */
-static int check_room_for_a_group(void) {
+static size_t count_start_requests(void) {
   const struct allocator_counter *counter = allocator_counter_of_program();
   struct training_fixture fixture;
   if (fixture_create(&fixture, &fixture_settings) != 0) {
-    return fixture_report_failure();
+    return 0;
   }
-  double values[1] = {5.0};
   size_t first_count = allocator_counter_calls(counter);
-  int status = training_add_group(fixture.training, values, 1, 1);
+  int status = training_start(fixture.training);
   size_t last_count = allocator_counter_calls(counter);
-  int parameter_count = training_count_parameters(fixture.training);
-  int failures = unit_test_report("training_add_group()", status == 0 && parameter_count == 9, "it takes a fourth group");
-  failures += unit_test_report("training_add_group()", last_count == first_count, "it asks for no memory while there is room");
   fixture_destroy(&fixture);
-  return failures;
+  return (status == 0) ? last_count - first_count : 0;
 }
 
 /**
@@ -129,6 +117,39 @@ static int count_wrong_groups(struct training *training) {
 }
 
 /**
+ * Fill the list of groups until the next group would need more room.
+ *
+ * It isn't known how much room the list gets, so a second training shows it: the group for which
+ * this one asks for memory again is the first one that the other one has no room for.
+ *
+ * @param struct training *training
+ *   The training to fill, without a group.
+ * @param double *values
+ *   The value of each group, MOST_GROUPS of them.
+ *
+ * @return int
+ *   The number of groups that the list holds now, or MOST_GROUPS when it never grew.
+ */
+static int fill_first_room(struct training *training, double *values) {
+  const struct allocator_counter *counter = allocator_counter_of_program();
+  struct training *measured = training_create(&fixture_settings);
+  int group_count = 1;
+  int status = add_single_values(measured, values, group_count);
+  size_t first_count = allocator_counter_calls(counter);
+  while (status == 0 && group_count < MOST_GROUPS) {
+    status = add_single_values(measured, values, group_count + 1);
+    size_t request_count = allocator_counter_calls(counter) - first_count;
+    if (request_count > 0) {
+      break;
+    }
+    group_count++;
+  }
+  training_destroy(measured);
+  status += add_single_values(training, values, group_count);
+  return (status == 0) ? group_count : MOST_GROUPS;
+}
+
+/**
  * Check a list of groups that has to grow: without memory it stays as it was, and with
  * memory every group is in its place.
  *
@@ -136,20 +157,21 @@ static int count_wrong_groups(struct training *training) {
  *   The number of failed checks.
  */
 static int check_many_groups(void) {
+  static double values[MOST_GROUPS];
   struct allocator_counter *counter = allocator_counter_of_program();
-  double values[FIRST_ROOM + 1] = {0.0};
   struct training *training = training_create(&fixture_settings);
-  int status = add_single_values(training, values, FIRST_ROOM);
-  int failures = unit_test_report("training_add_group()", status == 0, "it takes 16 groups");
+  int group_count = fill_first_room(training, values);
+  int failures = unit_test_report("training_add_group()", group_count < MOST_GROUPS, "it takes groups until the list is full");
   allocator_counter_fail_once(counter, 1);
-  status = add_single_values(training, values, FIRST_ROOM + 1);
+  int status = add_single_values(training, values, group_count + 1);
+  allocator_counter_fail_none(counter);
   failures += check_refusal("training_add_group() refuses", status == 1, "no memory", "a list that can't grow");
   int parameter_count = training_count_parameters(training);
-  failures += unit_test_report("training_count_parameters()", parameter_count == FIRST_ROOM, "the 16 groups are still there");
-  status = add_single_values(training, values, FIRST_ROOM + 1);
+  failures += unit_test_report("training_count_parameters()", parameter_count == group_count, "the groups before are still there");
+  status = add_single_values(training, values, group_count + 1);
   failures += unit_test_report("training_add_group()", status == 0, "it takes the next one when there is memory again");
   int wrong_count = count_wrong_groups(training);
-  failures += unit_test_report("a training with 17 groups", wrong_count == 0, "each group gives its own gradient back");
+  failures += unit_test_report("a training whose list has grown", wrong_count == 0, "each group gives its own gradient back");
   training_destroy(training);
   return failures;
 }
@@ -268,7 +290,7 @@ static enum allocator_job_result run_short_training(void *context) {
  */
 static int check_training_without_memory(void) {
   struct allocator_counter *counter = allocator_counter_of_program();
-  const struct allocator_counter_job job = {.run = run_short_training, .request_count = SETUP_REQUESTS + START_REQUESTS};
+  const struct allocator_counter_job job = {.run = run_short_training, .request_count = 0, .most_rounds = MOST_ROUNDS};
   char text[ALLOCATOR_COUNTER_TEXT_SIZE];
   int is_right = allocator_counter_fail_both_ways(counter, &job, text, sizeof(text));
 
@@ -279,11 +301,12 @@ static int check_training_without_memory(void) {
 
 /** {@inheritdoc} */
 int run_allocation_unit_tests(void) {
-  int failures = check_request_count();
-  failures += check_room_for_a_group();
+  int failures = check_no_request_after_the_start();
   failures += check_many_groups();
   failures += check_setup_without_memory();
-  for (size_t request = 1; request <= START_REQUESTS; request++) {
+  size_t request_count = count_start_requests();
+  failures += unit_test_report("training_start()", request_count > 0, "it asks for memory, which can be missing");
+  for (size_t request = 1; request <= request_count; request++) {
     failures += check_start_without_memory(request);
     failures += check_end_without_memory(request);
   }

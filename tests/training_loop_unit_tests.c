@@ -6,6 +6,7 @@
  * An example counts 1, 2 or 3 times, so a step with a wrong divisor gives other parameters.
  */
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -510,21 +511,21 @@ static int check_whole_trainings(void) {
 }
 
 /**
- * Check the order of the calls: two epochs with 5 examples in batches of 2. The order is
- * turned around each time, so the second epoch goes on from the order of the first.
+ * Check the order of the calls: three epochs with 5 examples in batches of 2. The order is
+ * turned around each time, so each epoch goes on from the order of the one before.
  *
  * @return int
  *   The number of failed checks.
  */
 static int check_calls(void) {
-  const struct training_settings two_epochs = {.learning_rate = FIXTURE_LEARNING_RATE, .weight_decay = FIXTURE_WEIGHT_DECAY, .patience = 10, .max_epochs = 2};
+  const struct training_settings three_epochs = {.learning_rate = FIXTURE_LEARNING_RATE, .weight_decay = FIXTURE_WEIGHT_DECAY, .patience = 10, .max_epochs = 3};
   struct started_program started;
-  if (start_program(&started, &two_epochs) != 0) {
+  if (start_program(&started, &three_epochs) != 0) {
     return fixture_report_failure();
   }
   enum training_end end = training_run(started.fixture.training, &started.loop);
-  int failures = unit_test_report("training_run()", end == TRAINING_END_COMPLETE, "it runs two epochs");
-  failures += unit_test_text("the calls of two epochs", started.program.trace, "shuffle 5; add 4; add 3; step 1; add 2; add 1; step 1; add 0; step 1; loss 0; shuffle 5; add 0; add 1; step 1; add 2; add 3; step 1; add 4; step 1; loss 1; ");
+  int failures = unit_test_report("training_run()", end == TRAINING_END_COMPLETE, "it runs three epochs");
+  failures += unit_test_text("the calls of three epochs", started.program.trace, "shuffle 5; add 4; add 3; step 1; add 2; add 1; step 1; add 0; step 1; loss 0; shuffle 5; add 0; add 1; step 1; add 2; add 3; step 1; add 4; step 1; loss 1; shuffle 5; add 4; add 3; step 1; add 2; add 1; step 1; add 0; step 1; loss 2; ");
   failures += check_silence("a training that ends well logs nothing");
   fixture_destroy(&started.fixture);
   return failures;
@@ -626,6 +627,73 @@ static int check_batch(void) {
   int status = training_add_epoch(started.fixture.training, 1.0);
   failures += unit_test_report("training_add_epoch()", status == 0, "a batch is complete with its step");
   failures += check_silence("a batch that ends well logs nothing");
+  fixture_destroy(&started.fixture);
+  return failures;
+}
+
+/**
+ * Fail before anything of an example is added.
+ *
+ * @param void *context
+ *   The struct program.
+ * @param size_t example
+ *   The example.
+ * @param double *divisor_out
+ *   Receives nothing.
+ *
+ * @return int
+ *   Always 1.
+ */
+static int add_no_example(void *context, size_t example, double *divisor_out) {
+  (void)context;
+  (void)example;
+  (void)divisor_out;
+  return 1;
+}
+
+/**
+ * Fail behind the first example of a batch: the example 0 is added, and every other one isn't.
+ *
+ * @param void *context
+ *   The struct program.
+ * @param size_t example
+ *   The example.
+ * @param double *divisor_out
+ *   Receives the divisor of the example 0.
+ *
+ * @return int
+ *   0 for the example 0, otherwise 1.
+ */
+static int add_first_example_only(void *context, size_t example, double *divisor_out) {
+  return (example == 0) ? add_example(context, example, divisor_out) : 1;
+}
+
+/**
+ * Check what follows a batch whose example failed: another batch when nothing was added, and a
+ * refusal when the batch has a gradient already.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_batch_after_failed_example(void) {
+  struct started_program started;
+  if (start_program(&started, &fixture_settings) != 0) {
+    return fixture_report_failure();
+  }
+  struct training *training = started.fixture.training;
+  started.loop.add_example = add_no_example;
+  enum training_end end = training_run_batch(training, &started.loop, 0, 2);
+  int failures = unit_test_report("training_run_batch()", end == TRAINING_END_EXAMPLE_FAILED, "an example fails before it adds anything");
+  started.loop.add_example = add_example;
+  end = training_run_batch(training, &started.loop, 0, 2);
+  failures += unit_test_report("training_run_batch()", end == TRAINING_END_COMPLETE, "another batch can follow then");
+
+  started.loop.add_example = add_first_example_only;
+  end = training_run_batch(training, &started.loop, 0, 2);
+  failures += unit_test_report("training_run_batch()", end == TRAINING_END_EXAMPLE_FAILED, "the second example fails");
+  started.loop.add_example = add_example;
+  end = training_run_batch(training, &started.loop, 0, 2);
+  failures += check_refusal("training_run_batch() refuses", end == TRAINING_END_REFUSED, "a gradient was added and not stepped", "a batch behind one that has a gradient");
   fixture_destroy(&started.fixture);
   return failures;
 }
@@ -855,6 +923,10 @@ static int check_failure_row(const struct failure_row *row) {
     failures += check_refusal("training_run() says what failed", end == row->end, row->reason, row->name);
   }
 
+  int has_failed = training_has_failed(started.fixture.training);
+  int is_step_failure = (row->end == TRAINING_END_STEP_FAILED);
+  failures += unit_test_report("training_has_failed() tells a failed step from a refused one", has_failed == is_step_failure, row->name);
+
   int status = training_finish_with_best(started.fixture.training);
   failures += unit_test_report("training_finish_with_best() accepts after the loop", status == 0, row->name);
   struct case_name name = case_name_with_part("the first epoch comes back", row->name);
@@ -870,7 +942,8 @@ static int check_failure_row(const struct failure_row *row) {
  *   The number of failed checks.
  */
 static int check_failures(void) {
-  static const char bad_divisor[] = "divisor is not finite or not positive";
+  static const char bad_divisor[] = "the divisor of an example is not finite or not positive";
+  static const char bad_sum[] = "the divisor of the step is not finite or not positive";
   static const struct failure_row rows[] = {
     {"an example that fails", add_failing_example, compute_loss, 0.0, TRAINING_END_EXAMPLE_FAILED, ""},
     {"a divisor of 0", add_example_with_bad_divisor, compute_loss, 0.0, TRAINING_END_EXAMPLE_FAILED, bad_divisor},
@@ -878,8 +951,9 @@ static int check_failures(void) {
     {"an infinite divisor", add_example_with_bad_divisor, compute_loss, INFINITY, TRAINING_END_EXAMPLE_FAILED, bad_divisor},
     {"a divisor that isn't a number", add_example_with_bad_divisor, compute_loss, NAN, TRAINING_END_EXAMPLE_FAILED, bad_divisor},
     {"a divisor that nobody writes", add_example_without_divisor, compute_loss, 0.0, TRAINING_END_EXAMPLE_FAILED, bad_divisor},
-    {"an example without two of the groups", add_example_to_one_group, compute_loss, 0.0, TRAINING_END_STEP_FAILED, "a group has no gradient"},
-    {"a gradient that isn't a number", add_example_with_bad_gradient, compute_loss, 0.0, TRAINING_END_STEP_FAILED, "adamw_step() refused a gradient or a parameter"},
+    {"an example without two of the groups", add_example_to_one_group, compute_loss, 0.0, TRAINING_END_STEP_REFUSED, "a group has no gradient"},
+    {"two divisors whose sum is infinite", add_example_with_bad_divisor, compute_loss, DBL_MAX, TRAINING_END_STEP_REFUSED, bad_sum},
+    {"a gradient that isn't a number", add_example_with_bad_gradient, compute_loss, 0.0, TRAINING_END_STEP_FAILED, "adamw_step() refuses a gradient or a parameter"},
     {"a loss that fails", add_example, compute_failing_loss, 0.0, TRAINING_END_LOSS_FAILED, ""},
     {"a loss that begins a gradient", add_example, compute_loss_and_begin_gradient, 0.0, TRAINING_END_LOSS_FAILED, "a gradient was begun and not added"},
   };
@@ -1023,7 +1097,7 @@ static int check_refused_trainings(void) {
   struct fixture_values gradients = fixture_gradients;
   gradients.rows[0][0] = NAN;
   status = fixture_step(&fixture, &gradients);
-  failures += check_refusal("training_step() refuses", status == 1, "adamw_step() refused a gradient or a parameter", "a step that fails");
+  failures += check_refusal("training_step() refuses", status == 1, "adamw_step() refuses a gradient or a parameter", "a step that fails");
   failures += check_training_is_refused(fixture.training, "training ended by a failed step", "after a failed step");
   fixture_destroy(&fixture);
   return failures;
@@ -1182,6 +1256,7 @@ int run_training_loop_unit_tests(void) {
   failures += check_calls();
   failures += check_earlier_epochs();
   failures += check_batch();
+  failures += check_batch_after_failed_example();
   failures += check_failures();
   failures += check_no_best_epoch(compute_nan_loss, "a loss that isn't a number");
   failures += check_no_best_epoch(forget_loss, "a loss that nobody gives");
@@ -1189,5 +1264,6 @@ int run_training_loop_unit_tests(void) {
   failures += check_open_batch();
   failures += check_refused_loops();
   failures += check_refused_batches();
+  failures += check_silence("nothing else was logged by the whole trainings");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
