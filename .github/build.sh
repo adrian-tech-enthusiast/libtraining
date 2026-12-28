@@ -15,9 +15,9 @@
 # Environment:
 #   C_LIBRARY_CI_PATH  a local copy of c-library-ci to use instead
 
-COMMIT='2176647f06c51fae9a219f6f4677fac34f481549';   # c-library-ci v1.18.0; the two workflows name the same one.
+COMMIT='6a338590bca390806e5a5c6ef40c19a9309097a7';   # c-library-ci v1.20.0; the two workflows name the same one.
 REPOSITORY='https://github.com/adrian-tech-enthusiast/c-library-ci.git';
-FETCH_ATTEMPTS=3;   # The tries: a short network fault must not fail a job.
+FETCH_PAUSES=(5 20 60);   # The seconds before each further try: GitHub can refuse many jobs that start together.
 
 # Find this library's folder.
 script_path=$(readlink -f "$0");
@@ -30,9 +30,13 @@ if [ ! -d "$shared_path" ]; then
   mkdir -p "$PROJECT_PATH/build/c-library-ci";
   fetch_path=$(mktemp -d "$PROJECT_PATH/build/c-library-ci/fetch.XXXXXX");
   git init --quiet "$fetch_path";
-  for ((attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++)); do
+  # No pause stands behind the last try.
+  for pause in "${FETCH_PAUSES[@]}" ''; do
     git -C "$fetch_path" fetch --quiet --depth 1 "$REPOSITORY" "$COMMIT" && break;
-    sleep 5;
+    if [ -n "$pause" ]; then
+      echo "Warning: cannot fetch c-library-ci. The next try is in $pause seconds." >&2;
+      sleep "$pause";
+    fi;
   done;
 
   # git checks what it fetched against the hash, so this is that commit.
