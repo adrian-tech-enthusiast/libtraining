@@ -10,6 +10,7 @@
 #include "allocation_unit_tests.h"
 #include "refusal_log.h"
 #include "training_epoch_unit_tests.h"
+#include "training_loop_unit_tests.h"
 #include "training_order_unit_tests.h"
 #include "training_setup_unit_tests.h"
 #include "training_step_unit_tests.h"
@@ -37,6 +38,7 @@ int main(void) {
     {"the order of the calls", run_training_order_unit_tests},
     {"the gradients and the step", run_training_step_unit_tests},
     {"the epochs", run_training_epoch_unit_tests},
+    {"the whole training", run_training_loop_unit_tests},
     {"missing memory", run_allocation_unit_tests},
   };
   size_t group_count = sizeof(groups) / sizeof(groups[0]);

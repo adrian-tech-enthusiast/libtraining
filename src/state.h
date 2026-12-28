@@ -140,4 +140,16 @@ int training_internal_learning_is_allowed(const struct training *training);
  */
 int training_internal_has_waiting_gradient(const struct training *training);
 
+/**
+ * Tell whether every gradient has had its step, and log why not. One without its step would
+ * count for the next batch.
+ *
+ * @param const struct training *training
+ *   The training, started.
+ *
+ * @return int
+ *   1 when each has, otherwise 0.
+ */
+int training_internal_end_of_batch_is_valid(const struct training *training);
+
 #endif // STATE_H

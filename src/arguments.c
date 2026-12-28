@@ -1,7 +1,7 @@
 /**
  * @file arguments.c
- * @brief Look at what a caller gives: the settings, the values of a group, and the divisor of
- *   a step.
+ * @brief Look at what a caller gives: the settings, the values of a group, the divisor of a
+ *   step, and a loop with its batches.
  */
 
 #include <stddef.h>
@@ -87,6 +87,48 @@ int training_internal_group_values_are_valid(const double *parameters, int param
 int training_internal_divisor_is_valid(double divisor) {
   if (!num_is_finite_positive(divisor)) {
     return training_internal_answer_no("divisor is not finite or not positive");
+  }
+  return 1;
+}
+
+/** {@inheritdoc} */
+int training_internal_examples_are_valid(const struct training_loop *loop) {
+  if (loop == NULL) {
+    return training_internal_answer_no("no loop");
+  }
+  if (loop->example_count == 0) {
+    return training_internal_answer_no("a loop without an example");
+  }
+  if (loop->order == NULL) {
+    return training_internal_answer_no("no order of the examples");
+  }
+  if (loop->add_example == NULL) {
+    return training_internal_answer_no("no function that adds an example");
+  }
+  return 1;
+}
+
+/** {@inheritdoc} */
+int training_internal_batch_is_valid(const struct training_loop *loop, size_t first, size_t count) {
+  if (count == 0) {
+    return training_internal_answer_no("a batch without an example");
+  }
+  if (first >= loop->example_count || count > loop->example_count - first) {
+    return training_internal_answer_no("the batch runs past the last example");
+  }
+  return 1;
+}
+
+/** {@inheritdoc} */
+int training_internal_loop_is_valid(const struct training_loop *loop) {
+  if (!training_internal_examples_are_valid(loop)) {
+    return 0;
+  }
+  if (loop->batch_size == 0) {
+    return training_internal_answer_no("a batch size of 0");
+  }
+  if (loop->compute_loss == NULL) {
+    return training_internal_answer_no("no function that computes the loss");
   }
   return 1;
 }

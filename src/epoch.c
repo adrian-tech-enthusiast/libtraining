@@ -68,44 +68,6 @@ static int add_epoch_is_allowed(const struct training *training) {
 }
 
 /**
- * Tell whether a group has a gradient that was added and not stepped yet.
- *
- * @param const struct training *training
- *   The training.
- *
- * @return int
- *   1 when a group has one, otherwise 0.
- */
-static int has_unstepped_gradient(const struct training *training) {
-  for (size_t i = 0; i < training->group_count; i++) {
-    if (training->groups[i].gradient_count != 0) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/**
- * Tell whether every gradient of an epoch has had its step, and log why not. One
- * without its step would count for the next epoch.
- *
- * @param const struct training *training
- *   The training, started.
- *
- * @return int
- *   1 when each has, otherwise 0.
- */
-static int end_of_epoch_is_valid(const struct training *training) {
-  if (training_internal_has_waiting_gradient(training)) {
-    return training_internal_answer_no("a gradient was begun and not added");
-  }
-  if (has_unstepped_gradient(training)) {
-    return training_internal_answer_no("a gradient was added and not stepped");
-  }
-  return 1;
-}
-
-/**
  * Tell whether a loss is the best so far.
  *
  * An infinite loss and one that is not a number never are, and an equal loss is
@@ -179,7 +141,7 @@ int training_add_epoch(struct training *training, double loss) {
   if (!add_epoch_is_allowed(training)) {
     return 1;
   }
-  if (!end_of_epoch_is_valid(training)) {
+  if (!training_internal_end_of_batch_is_valid(training)) {
     // It counts, so that the loop of a caller who looks at no status ends.
     count_other_epoch(training);
     return 1;

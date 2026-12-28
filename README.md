@@ -11,11 +11,20 @@ and stops when no epoch has improved for a while, as in algorithm 7.1 of [Goodfe
 Courville (2016)](https://www.deeplearningbook.org/contents/regularization.html), section 7.8. A
 group is a flat array of parameters that stands on its own, such as the weights of a layer or its
 bias. The caller owns the model, the data, the loss and its gradients, the order of the examples and
-the size of a batch; the library knows numbers only. Nothing is allocated between `training_start()`
-and `training_destroy()`, and the same input gives the same parameters bit for bit.
+the size of a batch; the library knows numbers only. It runs the loop over the epochs and their
+batches with the caller's functions, or the caller writes the loop. Nothing is allocated between
+`training_start()` and `training_destroy()`, and the same input gives the same parameters bit for
+bit.
 
 ## Features
 
+- **The whole training in one call:** `training_run()` shuffles the examples
+  before each epoch, takes them in batches with a smaller last one, steps after
+  each batch, asks for the held-out loss after each epoch, and brings the best
+  parameters back. Your program gives it a function that adds one example and one
+  that computes the loss. When something fails, it says what it was.
+- **Or your own loop:** the functions that `training_run()` calls are all here, and a
+  loop written with them gives the same parameters bit for bit.
 - **Groups that don't touch each other:** each group has its own gradient sum,
   its own buffer for the gradient of one example, and its own AdamW state.
 - **A wrong call is refused, with its reason:** two groups that share a
@@ -32,7 +41,8 @@ and `training_destroy()`, and the same input gives the same parameters bit for b
   up the patience, also when your program looks at no return value.
 - **Repeatable:** groups step in the order they were added and examples are
   summed in the order they come, so two runs over the same input give the
-  same bits.
+  same bits. The library draws no random number: a shuffle is your program's
+  function.
 - **Early stopping:** `training_add_epoch()` counts each epoch with its
   loss on held-out examples and keeps a copy of the parameters when the
   loss is the best so far, `training_goes_on()` stops after `patience`
@@ -73,9 +83,9 @@ What is different:
 - **The restore is a separate call:** the book returns the best parameters
   when its loop ends; here the loop ends on `training_goes_on()`, and
   `training_finish_with_best()` then copies them back.
-- **Epochs, not steps:** the book evaluates every `n` steps; here the
-  caller calls `training_add_epoch()` once per epoch, after the epoch's
-  batches, so one epoch is the unit.
+- **Epochs, not steps:** the book evaluates every `n` steps; here
+  `training_add_epoch()` comes once per epoch, after the epoch's batches, so
+  one epoch is the unit.
 
 ## Requirements
 
@@ -134,9 +144,10 @@ bias are two groups, because only the weight takes the weight decay. The loss is
 half the squared error, so the gradient of one example is the error times `x` for
 the weight, and the error for the bias.
 
-Each epoch is one batch with all four examples. The loss on four other examples
-says which epoch is the best. It swings for many epochs before it settles, so the
-training waits for 20 epochs without a better loss before it stops.
+Each epoch is one batch with all four examples, so their order doesn't matter, and
+the loop has no shuffle. The loss on four other examples says which epoch is the
+best. It swings for many epochs before it settles, so the training waits for 20
+epochs without a better loss before it stops.
 
 ```c
 #include <stdio.h>
@@ -147,6 +158,12 @@ training waits for 20 epochs without a better loss before it stops.
 struct line {
   double weight;
   double bias;
+};
+
+// What the two functions of the loop get.
+struct fit {
+  struct training *training;
+  struct line line;
 };
 
 // Points of y = 2x + 1: four to learn from, and four others to measure the loss.
@@ -169,39 +186,45 @@ static int add_gradient(struct training *training, int group_index, double value
   return training_add_gradient(training, group_index);
 }
 
-static int train_one_epoch(struct training *training, const struct line *line) {
-  int status = 0;
+static int add_example(void *context, size_t example, double *divisor_out) {
+  const struct fit *fit = context;
+  double error = line_error(&fit->line, xs[example], ys[example]);
+  int status = add_gradient(fit->training, 0, error * xs[example]);
+  status += add_gradient(fit->training, 1, error);
+  *divisor_out = 1.0;   // The step takes the mean over the examples.
+  return status;
+}
+
+static int compute_loss(void *context, int epoch, double *loss_out) {
+  (void)epoch;
+  const struct fit *fit = context;
+  double sum = 0.0;
   for (int i = 0; i < 4; i++) {
-    double error = line_error(line, xs[i], ys[i]);
-    status += add_gradient(training, 0, error * xs[i]);
-    status += add_gradient(training, 1, error);
+    double error = line_error(&fit->line, held_out_xs[i], held_out_ys[i]);
+    sum = sum + 0.5 * error * error;
   }
+  *loss_out = sum / 4.0;
+  return 0;
+}
+
+static int train(struct fit *fit) {
+  int status = training_add_group(fit->training, &fit->line.weight, 1, 1);
+  status += training_add_group(fit->training, &fit->line.bias, 1, 0);
+  status += training_start(fit->training);
   if (status != 0) {
     return 1;
   }
-  return training_step(training, 4.0);
-}
-
-static double held_out_loss(const struct line *line) {
-  double sum = 0.0;
-  for (int i = 0; i < 4; i++) {
-    double error = line_error(line, held_out_xs[i], held_out_ys[i]);
-    sum = sum + 0.5 * error * error;
-  }
-  return sum / 4.0;
-}
-
-static int train(struct training *training, struct line *line) {
-  int status = training_add_group(training, &line->weight, 1, 1);
-  status += training_add_group(training, &line->bias, 1, 0);
-  status += training_start(training);
-  while (status == 0 && training_goes_on(training) != 0) {
-    status += train_one_epoch(training, line);
-    double loss = held_out_loss(line);
-    status += training_add_epoch(training, loss);
-  }
-  status += training_finish_with_best(training);
-  return status;
+  size_t order[] = {0, 1, 2, 3};
+  const struct training_loop loop = {
+    .example_count = 4,
+    .batch_size = 4,
+    .order = order,
+    .add_example = add_example,
+    .compute_loss = compute_loss,
+    .context = fit
+  };
+  enum training_end end = training_run(fit->training, &loop);
+  return (end == TRAINING_END_COMPLETE) ? 0 : 1;
 }
 
 int main(void) {
@@ -211,15 +234,14 @@ int main(void) {
     .patience = 20,
     .max_epochs = 5000
   };
-  struct line line = {.weight = 0.0, .bias = 0.0};
-  struct training *training = training_create(&settings);
-  int status = train(training, &line);
-  training_destroy(training);
+  struct fit fit = {.training = training_create(&settings)};
+  int status = train(&fit);
+  training_destroy(fit.training);
   if (status != 0) {
     fprintf(stderr, "The training failed.\n");
     return EXIT_FAILURE;
   }
-  printf("weight: %.6f, bias: %.6f\n", line.weight, line.bias);
+  printf("weight: %.6f, bias: %.6f\n", fit.line.weight, fit.line.bias);
   return EXIT_SUCCESS;
 }
 ```
@@ -264,6 +286,8 @@ Each function is described in [`include/training.h`](include/training.h).
 | `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. |
 | `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better. An epoch without a step is counted like every other. |
 | `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
+| `enum training_end training_run(struct training *training, const struct training_loop *loop)` | Runs the epochs with their batches until no epoch is left, and gives the model the best parameters back. It says how the training ended. |
+| `enum training_end training_run_batch(struct training *training, const struct training_loop *loop, size_t first, size_t count)` | Takes `count` examples from the place `first` of the loop's order as one batch, with its step, and counts no epoch: for a check of the gradients, or for your own loop. |
 | `int training_count_parameters(const struct training *training)` | How many parameters all groups have; 0 for NULL or no groups. |
 
 `struct training_settings` has four fields: `learning_rate`, above 0 and at most
@@ -273,6 +297,32 @@ opaque:
 the library keeps the groups, the sums, the gradient buffers and the AdamW
 states, and frees them all in `training_destroy()`.
 
+`struct training_loop` says what the two functions of the loop work with:
+
+| Field | What it is |
+|---|---|
+| `example_count` | How many examples an epoch has, at least 1. |
+| `batch_size` | How many of them a batch has, at least 1. The last batch has what is left. |
+| `order` | The examples in the order in which they come. Your program fills it before the first call, for instance with 0, 1, 2 and so on. |
+| `add_example` | Your function that adds the gradient of one example to each group, and says what the example adds to the divisor of the step: 1.0 for the mean over the examples. |
+| `compute_loss` | Your function that computes the loss on the held-out examples after each epoch. |
+| `shuffle` | Your function that puts the order in a new one before each epoch; NULL leaves it as it is. |
+| `context` | Your own data, which each of the three functions gets. |
+
+`enum training_end` says how a batch or a whole training ended:
+
+| Value | What it means |
+|---|---|
+| `TRAINING_END_COMPLETE` | Everything was done. It is 0. |
+| `TRAINING_END_REFUSED` | The call was refused, and none of your functions was called. |
+| `TRAINING_END_EXAMPLE_FAILED` | `add_example` returned something else than 0, or gave a divisor that is not finite or not positive. |
+| `TRAINING_END_STEP_FAILED` | The step was refused, or it failed. |
+| `TRAINING_END_LOSS_FAILED` | `compute_loss` returned something else than 0, or left the training in the middle of a batch. |
+| `TRAINING_END_NO_BEST_EPOCH` | No epoch had a finite loss, so there are no best parameters. |
+
+After an example, a step or a loss has failed, `training_finish_with_best()` still gives the model
+the best parameters back, if an epoch was the best.
+
 ## How it is built
 
 Each file of `src/` is one part, and each one calls only those above it:
@@ -280,12 +330,13 @@ Each file of `src/` is one part, and each one calls only those above it:
 | File | What it does |
 |---|---|
 | `refusal.c` | logs why a call is refused |
-| `arguments.c` | looks at what a caller gives: the settings, a group, the divisor of a step |
+| `arguments.c` | looks at what a caller gives: the settings, a group, the divisor of a step, a loop |
 | `group.c` | has one group: its memory, the sum of its gradients, its step and its best parameters |
 | `state.c` | knows which calls a training allows now |
 | `setup.c` | makes a training: creates it, adds its groups, starts it and frees it |
 | `batch.c` | takes the gradients of a batch, and its step |
 | `epoch.c` | counts the epochs, says when to stop, and brings the best parameters back |
+| `loop.c` | runs one batch, or a whole training, with the functions of `batch.c` and `epoch.c` |
 
 So `training_step()` in `batch.c` asks `state.c` if the training still takes a step, and
 `arguments.c` if the divisor is a right one. It looks itself if each group has the same number of
