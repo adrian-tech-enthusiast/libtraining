@@ -48,7 +48,7 @@ int training_internal_group_overlaps(const struct training_group *group, const d
  *   0 on success, 1 when the memory is missing. The arrays that were allocated
  *   stay with the group then.
  */
-static int training_group_allocate_arrays(struct training_group *group) {
+static int allocate_group_arrays(struct training_group *group) {
   size_t count = (size_t)group->parameter_count;
   group->gradient_sum = allocator_allocate_zeroed(count, sizeof(double));
   group->gradient = allocator_allocate_zeroed(count, sizeof(double));
@@ -72,7 +72,7 @@ static int training_group_allocate_arrays(struct training_group *group) {
  *   The state, which `adamw_state_destroy()` frees, or NULL when the memory is
  *   missing.
  */
-static struct adamw_state* training_group_create_state(const struct training_group *group, const struct training_settings *settings) {
+static struct adamw_state* create_group_state(const struct training_group *group, const struct training_settings *settings) {
   struct adamw_settings group_settings = {.learning_rate = settings->learning_rate, .weight_decay = 0.0};
   if (group->use_weight_decay != 0) {
     group_settings.weight_decay = settings->weight_decay;
@@ -82,10 +82,10 @@ static struct adamw_state* training_group_create_state(const struct training_gro
 
 /** {@inheritdoc} */
 int training_internal_group_allocate_workspace(struct training_group *group, const struct training_settings *settings) {
-  if (training_group_allocate_arrays(group) != 0) {
+  if (allocate_group_arrays(group) != 0) {
     return 1;
   }
-  group->state = training_group_create_state(group, settings);
+  group->state = create_group_state(group, settings);
   if (group->state == NULL) {
     return 1;
   }
@@ -111,7 +111,7 @@ void training_internal_group_free_workspace(struct training_group *group) {
  * @param struct training_group *group
  *   The group.
  */
-static void training_group_begin_batch(struct training_group *group) {
+static void begin_group_batch(struct training_group *group) {
   num_fill(0.0, group->gradient_sum, (size_t)group->parameter_count);
   group->has_step_gradient = 0;
 }
@@ -126,7 +126,7 @@ double* training_internal_group_begin_gradient(struct training_group *group) {
 /** {@inheritdoc} */
 void training_internal_group_add_gradient(struct training_group *group) {
   if (group->gradient_count == 0) {
-    training_group_begin_batch(group);
+    begin_group_batch(group);
   }
   num_add(group->gradient_sum, group->gradient, group->gradient_sum, (size_t)group->parameter_count);
   group->gradient_count = group->gradient_count + 1;

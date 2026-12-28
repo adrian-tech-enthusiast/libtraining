@@ -21,7 +21,7 @@
  * @return int
  *   1 when an epoch is left, otherwise 0.
  */
-static int training_has_epoch_left(const struct training *training) {
+static int has_epoch_left(const struct training *training) {
   if (training->epoch_count >= training->settings.max_epochs) {
     return 0;
   }
@@ -45,7 +45,7 @@ int training_goes_on(const struct training *training) {
   if (training->has_failed_step != 0) {
     return 0;
   }
-  return training_has_epoch_left(training);
+  return has_epoch_left(training);
 }
 
 /**
@@ -57,11 +57,11 @@ int training_goes_on(const struct training *training) {
  * @return int
  *   1 when it does, otherwise 0.
  */
-static int training_add_epoch_is_allowed(const struct training *training) {
+static int add_epoch_is_allowed(const struct training *training) {
   if (!training_internal_learning_is_allowed(training)) {
     return 0;
   }
-  if (!training_has_epoch_left(training)) {
+  if (!has_epoch_left(training)) {
     return training_internal_answer_no("no epochs left");
   }
   return 1;
@@ -76,7 +76,7 @@ static int training_add_epoch_is_allowed(const struct training *training) {
  * @return int
  *   1 when a group has one, otherwise 0.
  */
-static int training_has_unstepped_gradient(const struct training *training) {
+static int has_unstepped_gradient(const struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
     if (training->groups[i].gradient_count != 0) {
       return 1;
@@ -95,11 +95,11 @@ static int training_has_unstepped_gradient(const struct training *training) {
  * @return int
  *   1 when each has, otherwise 0.
  */
-static int training_end_of_epoch_is_valid(const struct training *training) {
+static int end_of_epoch_is_valid(const struct training *training) {
   if (training_internal_has_waiting_gradient(training)) {
     return training_internal_answer_no("a gradient was begun and not added");
   }
-  if (training_has_unstepped_gradient(training)) {
+  if (has_unstepped_gradient(training)) {
     return training_internal_answer_no("a gradient was added and not stepped");
   }
   return 1;
@@ -119,7 +119,7 @@ static int training_end_of_epoch_is_valid(const struct training *training) {
  * @return int
  *   1 when it is, otherwise 0.
  */
-static int training_loss_is_best(const struct training *training, double loss) {
+static int loss_is_best(const struct training *training, double loss) {
   return isfinite(loss) && loss < training->best_loss;
 }
 
@@ -129,7 +129,7 @@ static int training_loss_is_best(const struct training *training, double loss) {
  * @param struct training *training
  *   The training, started.
  */
-static void training_save_best_parameters(struct training *training) {
+static void save_best_parameters(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
     training_internal_group_save_parameters(&training->groups[i]);
   }
@@ -141,7 +141,7 @@ static void training_save_best_parameters(struct training *training) {
  * @param struct training *training
  *   The training, with a best epoch.
  */
-static void training_restore_best_parameters(struct training *training) {
+static void restore_best_parameters(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
     training_internal_group_restore_parameters(&training->groups[i]);
   }
@@ -155,12 +155,12 @@ static void training_restore_best_parameters(struct training *training) {
  * @param double loss
  *   The loss of the epoch.
  */
-static void training_count_best_epoch(struct training *training, double loss) {
+static void count_best_epoch(struct training *training, double loss) {
   training->epoch_count = training->epoch_count + 1;
   training->epochs_since_best = 0;
   training->best_loss = loss;
   training->has_best = 1;
-  training_save_best_parameters(training);
+  save_best_parameters(training);
 }
 
 /**
@@ -169,25 +169,25 @@ static void training_count_best_epoch(struct training *training, double loss) {
  * @param struct training *training
  *   The training, started, with an epoch left. So no count passes its limit.
  */
-static void training_count_other_epoch(struct training *training) {
+static void count_other_epoch(struct training *training) {
   training->epoch_count = training->epoch_count + 1;
   training->epochs_since_best = training->epochs_since_best + 1;
 }
 
 /** {@inheritdoc} */
 int training_add_epoch(struct training *training, double loss) {
-  if (!training_add_epoch_is_allowed(training)) {
+  if (!add_epoch_is_allowed(training)) {
     return 1;
   }
-  if (!training_end_of_epoch_is_valid(training)) {
+  if (!end_of_epoch_is_valid(training)) {
     // It counts, so that the loop of a caller who looks at no status ends.
-    training_count_other_epoch(training);
+    count_other_epoch(training);
     return 1;
   }
-  if (training_loss_is_best(training, loss)) {
-    training_count_best_epoch(training, loss);
+  if (loss_is_best(training, loss)) {
+    count_best_epoch(training, loss);
   } else {
-    training_count_other_epoch(training);
+    count_other_epoch(training);
   }
   return 0;
 }
@@ -200,7 +200,7 @@ int training_finish_with_best(struct training *training) {
   if (training->has_best == 0) {
     return training_internal_refuse("no best epoch");
   }
-  training_restore_best_parameters(training);
+  restore_best_parameters(training);
   training->is_finished = 1;
   return 0;
 }
