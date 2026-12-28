@@ -27,7 +27,7 @@ _Static_assert(INT_MAX == 2147483647, "libtraining needs an int of 32 bits: it c
  * @param const struct training_settings *settings
  *   The settings to copy, valid.
  */
-static void training_initialize(struct training *training, const struct training_settings *settings) {
+static void initialize(struct training *training, const struct training_settings *settings) {
   training->settings = *settings;
   training->groups = NULL;
   training->group_count = 0;
@@ -50,13 +50,13 @@ static void training_initialize(struct training *training, const struct training
  * @return struct training*
  *   The training, or NULL when the memory is missing, which is logged.
  */
-static struct training* training_create_initialized(const struct training_settings *settings) {
+static struct training* create_initialized(const struct training_settings *settings) {
   struct training *training = allocator_allocate(1, sizeof(*training));
   if (training == NULL) {
     training_internal_log_refusal("no memory");
     return NULL;
   }
-  training_initialize(training, settings);
+  initialize(training, settings);
   return training;
 }
 
@@ -65,7 +65,7 @@ struct training* training_create(const struct training_settings *settings) {
   if (!training_internal_settings_are_valid(settings)) {
     return NULL;
   }
-  return training_create_initialized(settings);
+  return create_initialized(settings);
 }
 
 /**
@@ -74,7 +74,7 @@ struct training* training_create(const struct training_settings *settings) {
  * @param struct training *training
  *   The training.
  */
-static void training_free_workspaces(struct training *training) {
+static void free_workspaces(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
     training_internal_group_free_workspace(&training->groups[i]);
   }
@@ -85,7 +85,7 @@ void training_destroy(struct training *training) {
   if (training == NULL) {
     return;
   }
-  training_free_workspaces(training);
+  free_workspaces(training);
   allocator_free(training->groups);
   allocator_free(training);
 }
@@ -115,7 +115,7 @@ int training_count_parameters(const struct training *training) {
  * @return int
  *   1 when it does, otherwise 0.
  */
-static int training_total_fits_an_int(const struct training *training, int parameter_count) {
+static int parameters_fit_an_int(const struct training *training, int parameter_count) {
   int remaining_count = INT_MAX - training_count_parameters(training);
   return parameter_count <= remaining_count;
 }
@@ -133,7 +133,7 @@ static int training_total_fits_an_int(const struct training *training, int param
  * @return int
  *   1 when it does, otherwise 0.
  */
-static int training_has_group_that_overlaps(const struct training *training, const double *parameters, int parameter_count) {
+static int has_group_that_overlaps(const struct training *training, const double *parameters, int parameter_count) {
   for (size_t i = 0; i < training->group_count; i++) {
     if (training_internal_group_overlaps(&training->groups[i], parameters, parameter_count)) {
       return 1;
@@ -157,7 +157,7 @@ static int training_has_group_that_overlaps(const struct training *training, con
  * @return int
  *   1 when it may, otherwise 0.
  */
-static int training_add_group_is_allowed(const struct training *training, const double *parameters, int parameter_count, int use_weight_decay) {
+static int add_group_is_allowed(const struct training *training, const double *parameters, int parameter_count, int use_weight_decay) {
   if (training == NULL) {
     return training_internal_answer_no("no training");
   }
@@ -167,10 +167,10 @@ static int training_add_group_is_allowed(const struct training *training, const 
   if (training->is_started != 0) {
     return training_internal_answer_no("training already started");
   }
-  if (!training_total_fits_an_int(training, parameter_count)) {
+  if (!parameters_fit_an_int(training, parameter_count)) {
     return training_internal_answer_no("total would pass INT_MAX");
   }
-  if (training_has_group_that_overlaps(training, parameters, parameter_count)) {
+  if (has_group_that_overlaps(training, parameters, parameter_count)) {
     return training_internal_answer_no("parameters overlap a group");
   }
   return 1;
@@ -188,7 +188,7 @@ static int training_add_group_is_allowed(const struct training *training, const 
  * @param int use_weight_decay
  *   The decay flag of the group.
  */
-static void training_append_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
+static void append_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
   struct training_group *new_group = &training->groups[training->group_count];
   training_internal_group_initialize(new_group, parameters, parameter_count, use_weight_decay);
   training->group_count = training->group_count + 1;
@@ -196,7 +196,7 @@ static void training_append_group(struct training *training, double *parameters,
 
 /** {@inheritdoc} */
 int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
-  if (!training_add_group_is_allowed(training, parameters, parameter_count, use_weight_decay)) {
+  if (!add_group_is_allowed(training, parameters, parameter_count, use_weight_decay)) {
     return 1;
   }
   struct training_group *groups = allocator_make_room(training->groups, training->group_count, &training->group_capacity, sizeof(*groups));
@@ -204,7 +204,7 @@ int training_add_group(struct training *training, double *parameters, int parame
     return training_internal_refuse("no memory");
   }
   training->groups = groups;
-  training_append_group(training, parameters, parameter_count, use_weight_decay);
+  append_group(training, parameters, parameter_count, use_weight_decay);
   return 0;
 }
 
@@ -217,7 +217,7 @@ int training_add_group(struct training *training, double *parameters, int parame
  * @return int
  *   1 when it may, otherwise 0.
  */
-static int training_start_is_allowed(const struct training *training) {
+static int start_is_allowed(const struct training *training) {
   if (training == NULL) {
     return training_internal_answer_no("no training");
   }
@@ -239,10 +239,10 @@ static int training_start_is_allowed(const struct training *training) {
  * @return int
  *   0 on success, 1 when the memory is missing. No group has a workspace then.
  */
-static int training_allocate_workspaces(struct training *training) {
+static int allocate_workspaces(struct training *training) {
   for (size_t i = 0; i < training->group_count; i++) {
     if (training_internal_group_allocate_workspace(&training->groups[i], &training->settings) != 0) {
-      training_free_workspaces(training);
+      free_workspaces(training);
       return 1;
     }
   }
@@ -251,10 +251,10 @@ static int training_allocate_workspaces(struct training *training) {
 
 /** {@inheritdoc} */
 int training_start(struct training *training) {
-  if (!training_start_is_allowed(training)) {
+  if (!start_is_allowed(training)) {
     return 1;
   }
-  if (training_allocate_workspaces(training) != 0) {
+  if (allocate_workspaces(training) != 0) {
     return training_internal_refuse("no memory");
   }
   training->is_started = 1;

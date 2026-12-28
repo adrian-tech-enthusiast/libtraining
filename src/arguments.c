@@ -21,7 +21,7 @@
  * @return int
  *   1 when it does, otherwise 0.
  */
-static int training_decay_keeps_a_part(const struct training_settings *settings) {
+static int decay_keeps_a_part(const struct training_settings *settings) {
   double decay_share = settings->learning_rate * settings->weight_decay;
   return decay_share < 1.0;
 }
@@ -36,7 +36,7 @@ static int training_decay_keeps_a_part(const struct training_settings *settings)
  * @return int
  *   1 when it does, otherwise 0.
  */
-static int training_rates_are_valid(const struct training_settings *settings) {
+static int rates_are_valid(const struct training_settings *settings) {
   if (!num_is_finite_positive(settings->learning_rate)) {
     return training_internal_answer_no("learning rate is not finite or not positive");
   }
@@ -46,7 +46,7 @@ static int training_rates_are_valid(const struct training_settings *settings) {
   if (!num_is_finite_non_negative(settings->weight_decay)) {
     return training_internal_answer_no("weight decay is not finite or negative");
   }
-  if (!training_decay_keeps_a_part(settings)) {
+  if (!decay_keeps_a_part(settings)) {
     return training_internal_answer_no("learning rate times weight decay is 1 or above");
   }
   return 1;
@@ -57,7 +57,7 @@ int training_internal_settings_are_valid(const struct training_settings *setting
   if (settings == NULL) {
     return training_internal_answer_no("no settings");
   }
-  if (!training_rates_are_valid(settings)) {
+  if (!rates_are_valid(settings)) {
     return 0;
   }
   if (settings->patience < 1) {
