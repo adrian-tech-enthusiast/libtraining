@@ -22,7 +22,8 @@
  *
  * Every refusal is logged with `logger_log(LOGGER_ERROR, "training", ...)`
  * and returns 1 or NULL, so the reason is the message and the return value
- * only says that it happened. `training_run()` and `training_run_batch()` also
+ * only says that it happened. After a refused step, `training_has_failed()` tells
+ * whether the training is over. `training_run()` and `training_run_batch()`
  * say what failed, with a value of `enum training_end`. The logger stays silent
  * until a program adds a destination, so a program that never asks for messages
  * sees nothing.
@@ -244,18 +245,19 @@ int training_add_gradient(struct training *training, int group_index);
 /**
  * Divide each group's sum and take one AdamW step on each group.
  *
- * The groups step in the order they were added. For each group the sum is
- * divided by `divisor` in place, and `adamw_step()` takes one step on the
- * group's parameters with it. `training_last_step_gradient()` gives it until the
+ * For each group the sum is divided by `divisor` in place. Then `adamw_step()` takes
+ * one step on the parameters of each group with it, in the order the groups were
+ * added. `training_last_step_gradient()` gives the divided sum until the
  * next batch begins. Every group must have the same number of gradients in the
  * current batch, and at least one.
  *
- * A step fails when `adamw_step()` refuses a group: a value of its divided sum is
- * not a number or is larger than 1e154 in size, or a parameter is not finite. The
- * groups before it have stepped then, and this group and the ones after it stay as
- * they are. A failed step ends the training: `training_goes_on()` returns 0, and
- * gradients, steps and epochs are refused. `training_finish_with_best()` still
- * gives the best parameters back.
+ * A step is whole, or it doesn't happen: every group is asked with `adamw_can_step()`
+ * before the first one steps. The step fails when a value of a divided sum is not a
+ * number or is larger than 1e154 in size, or when a parameter is not finite. Then no
+ * parameter has moved, and `training_last_step_gradient()` gives NULL for every group.
+ * A failed step ends the training: `training_goes_on()` returns 0, `training_has_failed()`
+ * returns 1, and gradients, steps and epochs are refused. `training_finish_with_best()`
+ * still gives the best parameters back.
  *
  * @param struct training *training
  *   The training, started and not finished.
@@ -278,6 +280,22 @@ int training_add_gradient(struct training *training, int group_index);
 int training_step(struct training *training, double divisor);
 
 /**
+ * Tell whether a step has failed, which ends a training.
+ *
+ * `training_step()` returns 1 for two kinds of reasons, and this tells them apart. After a
+ * refusal the answer is 0: the caller can complete the batch, and step again. After a
+ * failed step it is 1, and it stays 1: no gradient, no step and no epoch comes any more.
+ *
+ * @param const struct training *training
+ *   The training, or NULL.
+ *
+ * @return int
+ *   1 when a step has failed, otherwise 0, including for a NULL training. Nothing is
+ *   logged.
+ */
+int training_has_failed(const struct training *training);
+
+/**
  * Give the gradient that the last step took for one group.
  *
  * It is the sum of the batch, divided by the divisor of `training_step()`,
@@ -292,9 +310,10 @@ int training_step(struct training *training, double divisor);
  *
  * @return const double*
  *   The group's `parameter_count` values, which stay the library's and as they
- *   are until the group's next `training_add_gradient()`. NULL when
- *   `training` is NULL, the training is not started, the index is outside
- *   the list, or the group has had no step since its last gradient.
+ *   are until the group's next `training_add_gradient()`. NULL when the group
+ *   has had no step since its last gradient, or none at all: that is an answer,
+ *   and nothing is logged. NULL also when `training` is NULL, the training is not
+ *   started, or the index is outside the list, which are refusals.
  */
 const double* training_last_step_gradient(const struct training *training, int group_index);
 
@@ -304,6 +323,9 @@ const double* training_last_step_gradient(const struct training *training, int g
  * The training goes on while it is started, not finished, no step has failed,
  * fewer than `max_epochs` epochs have been counted, and fewer than `patience`
  * epochs since the best loss have been counted.
+ *
+ * After the last epoch, gradients and steps are still taken. They move the model, but no
+ * epoch can keep what they do, and `training_finish_with_best()` takes it back.
  *
  * A loop that asks this before each epoch, and calls `training_add_epoch()` after
  * it, always ends, also when the caller looks at no return value: an epoch that is
@@ -334,9 +356,9 @@ int training_goes_on(const struct training *training);
  * other loss increases that count by one.
  *
  * An epoch in the middle of a batch is refused, because a gradient that waits to be
- * added or stepped would count for the next epoch. It is counted as one whose loss
- * is not better, and nothing else changes. While an epoch is left, the caller can
- * complete the batch, and add the epoch again.
+ * added or stepped would count for the next epoch. So complete the batch first. The
+ * refused epoch is counted as one whose loss is not better, and nothing else changes:
+ * a loop that makes this mistake each time ends, also when nobody looks at the status.
  *
  * An epoch needs no step. One without any counts like every other, with the
  * parameters as they are: so the first parameters can be the best ones too.
@@ -366,7 +388,8 @@ int training_add_epoch(struct training *training, double loss);
  * parameters, bit for bit, and the training is marked finished:
  * `training_goes_on()` then returns 0, and gradients, steps and epochs are
  * refused, so the best parameters stay. `training_last_step_gradient()` still
- * gives the gradient of the last step.
+ * gives the gradient of the last step for each group that has no gradient of a
+ * later batch.
  *
  * It works in the middle of a batch too: the best parameters come from an epoch that
  * is complete, and the gradients of the batch are lost.
@@ -412,7 +435,8 @@ enum training_end {
   TRAINING_END_EXAMPLE_FAILED = 2,
 
   /**
-   * `training_step()` refused the batch, or the step failed.
+   * The step failed, because a gradient or a parameter is outside the limits of
+   * `adamw_step()`. No parameter has moved by it, and the training is over.
    */
   TRAINING_END_STEP_FAILED = 3,
 
@@ -427,6 +451,13 @@ enum training_end {
    * parameters stay as the last step left them.
    */
   TRAINING_END_NO_BEST_EPOCH = 5,
+
+  /**
+   * `training_step()` refused the batch: the examples left a group without a gradient, with
+   * another number of them, or with one that was begun and not added, or their divisors have
+   * an infinite sum. The training isn't over, and it stands in the middle of the batch.
+   */
+  TRAINING_END_STEP_REFUSED = 6,
 };
 
 /**
@@ -549,9 +580,11 @@ struct training_loop {
  * divides by the sum of what the examples gave for the divisor. No epoch is counted, so a
  * program can check the gradient of one batch with it, or write its own loop.
  *
- * When an example fails, the training stands in the middle of the batch: another batch would
- * be mixed with it, and is refused. `training_finish_with_best()` still gives the best
- * parameters back.
+ * When an example fails, the gradients that the batch has so far stay. The training stands in
+ * the middle of the batch then: another one would be mixed with it, and is refused. Only when
+ * the batch has no gradient yet, another one can follow. A program that gives up ends the
+ * training with `training_finish_with_best()`, or with `training_destroy()` when no epoch was
+ * the best.
  *
  * @param struct training *training
  *   The training, started and not finished, and not in the middle of a batch.

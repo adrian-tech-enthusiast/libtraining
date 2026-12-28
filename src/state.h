@@ -1,6 +1,7 @@
 /**
  * @file state.h
- * @brief What a training holds, and which calls it allows now.
+ * @brief What a training holds, and how far it is: started, finished, ended by a failed step,
+ *   or in the middle of a batch.
  *
  * Only the library's own files use it.
  */
@@ -96,7 +97,9 @@ struct training {
 };
 
 /**
- * Tell whether a call may use what the start allocated, and log why not.
+ * Tell whether a call may read what the start allocated, and log why not: the training is
+ * started. This is the first of three questions. Each one asks the one before it, and then for
+ * one thing more.
  *
  * @param const struct training *training
  *   The training; NULL is refused.
@@ -104,11 +107,11 @@ struct training {
  * @return int
  *   1 when it may, otherwise 0.
  */
-int training_internal_use_is_allowed(const struct training *training);
+int training_internal_reading_is_allowed(const struct training *training);
 
 /**
- * Tell whether a call may still change the parameters, and log why not. The finish
- * is the last one that does.
+ * Tell whether a call may bring the best parameters back, and log why not: the training is
+ * started, and not finished.
  *
  * @param const struct training *training
  *   The training; NULL is refused.
@@ -116,10 +119,11 @@ int training_internal_use_is_allowed(const struct training *training);
  * @return int
  *   1 when it may, otherwise 0.
  */
-int training_internal_change_is_allowed(const struct training *training);
+int training_internal_restoring_is_allowed(const struct training *training);
 
 /**
- * Tell whether a training still takes gradients, steps and epochs, and log why not.
+ * Tell whether a training still takes gradients, steps and epochs, and log why not: it is
+ * started, not finished, and no step has failed. This is the strictest of the three.
  *
  * @param const struct training *training
  *   The training; NULL is refused.
@@ -128,6 +132,17 @@ int training_internal_change_is_allowed(const struct training *training);
  *   1 when it does, otherwise 0.
  */
 int training_internal_learning_is_allowed(const struct training *training);
+
+/**
+ * Tell the same as `training_internal_learning_is_allowed()`, and log nothing.
+ *
+ * @param const struct training *training
+ *   The training, or NULL.
+ *
+ * @return int
+ *   1 when it still learns, otherwise 0.
+ */
+int training_internal_still_learns(const struct training *training);
 
 /**
  * Tell whether a group has a gradient that was begun and not added yet.
@@ -141,15 +156,15 @@ int training_internal_learning_is_allowed(const struct training *training);
 int training_internal_has_waiting_gradient(const struct training *training);
 
 /**
- * Tell whether every gradient has had its step, and log why not. One without its step would
+ * Tell whether no batch is open, and log why one is: a gradient has had no step yet. It would
  * count for the next batch.
  *
  * @param const struct training *training
  *   The training, started.
  *
  * @return int
- *   1 when each has, otherwise 0.
+ *   1 when none is open, otherwise 0.
  */
-int training_internal_end_of_batch_is_valid(const struct training *training);
+int training_internal_leaving_batch_is_allowed(const struct training *training);
 
 #endif // STATE_H

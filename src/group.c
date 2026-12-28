@@ -134,14 +134,21 @@ void training_internal_group_add_gradient(struct training_group *group) {
 }
 
 /** {@inheritdoc} */
-int training_internal_group_step(struct training_group *group, double divisor) {
+void training_internal_group_divide_sum(struct training_group *group, double divisor) {
   num_divide(divisor, group->gradient_sum, group->gradient_sum, (size_t)group->parameter_count);
-  if (adamw_step(group->state, group->parameters, group->gradient_sum) != 0) {
-    return 1;
-  }
+}
+
+/** {@inheritdoc} */
+int training_internal_group_can_step(const struct training_group *group) {
+  return adamw_can_step(group->state, group->parameters, group->gradient_sum);
+}
+
+/** {@inheritdoc} */
+void training_internal_group_step(struct training_group *group) {
+  // It can't refuse: training_internal_group_can_step() has asked the same question before.
+  (void)adamw_step(group->state, group->parameters, group->gradient_sum);
   group->gradient_count = 0;
   group->has_step_gradient = 1;
-  return 0;
 }
 
 /** {@inheritdoc} */

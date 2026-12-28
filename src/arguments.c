@@ -84,9 +84,17 @@ int training_internal_group_values_are_valid(const double *parameters, int param
 }
 
 /** {@inheritdoc} */
-int training_internal_divisor_is_valid(double divisor) {
+int training_internal_step_divisor_is_valid(double divisor) {
   if (!num_is_finite_positive(divisor)) {
-    return training_internal_answer_no("divisor is not finite or not positive");
+    return training_internal_answer_no("the divisor of the step is not finite or not positive");
+  }
+  return 1;
+}
+
+/** {@inheritdoc} */
+int training_internal_example_divisor_is_valid(double divisor) {
+  if (!num_is_finite_positive(divisor)) {
+    return training_internal_answer_no("the divisor of an example is not finite or not positive");
   }
   return 1;
 }

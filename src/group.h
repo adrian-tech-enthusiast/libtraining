@@ -168,19 +168,35 @@ double* training_internal_group_begin_gradient(struct training_group *group);
 void training_internal_group_add_gradient(struct training_group *group);
 
 /**
- * Take one AdamW step on one group, with the mean gradient of its batch.
+ * Divide the sum of one group's gradients, which gives the mean gradient of its batch.
  *
  * @param struct training_group *group
  *   The group, with a gradient in the current batch, and none that waits to be
  *   added.
  * @param double divisor
  *   What the sum is divided by, finite and positive.
+ */
+void training_internal_group_divide_sum(struct training_group *group, double divisor);
+
+/**
+ * Tell whether `adamw_step()` takes one group as it is now.
+ *
+ * @param const struct training_group *group
+ *   The group, with its divided sum.
  *
  * @return int
- *   0 on success, 1 when `adamw_step()` refuses. The parameters stay as they are
- *   then.
+ *   1 when it does. 0 when a parameter isn't finite, or a value of the divided sum is
+ *   outside the limits of a gradient.
  */
-int training_internal_group_step(struct training_group *group, double divisor);
+int training_internal_group_can_step(const struct training_group *group);
+
+/**
+ * Take one AdamW step on one group, with the mean gradient of its batch.
+ *
+ * @param struct training_group *group
+ *   The group, for which `training_internal_group_can_step()` has said yes.
+ */
+void training_internal_group_step(struct training_group *group);
 
 /**
  * Keep a copy of one group's parameters as its best ones.

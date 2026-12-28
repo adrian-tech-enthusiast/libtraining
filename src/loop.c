@@ -3,7 +3,9 @@
  * @brief Run a batch, and a whole training: its epochs, their batches, and the best parameters
  *   at the end.
  *
- * It calls the functions of training.h as a program would do it, in the same order.
+ * It steps, counts and finishes with the functions of training.h, in the order in which a program
+ * would call them. Two things it asks state.h itself: whether a batch can begin, and the number
+ * of the epoch, which the program's loss gets.
  */
 
 #include <math.h>
@@ -26,11 +28,11 @@ static int new_batch_is_allowed(const struct training *training) {
   if (!training_internal_learning_is_allowed(training)) {
     return 0;
   }
-  return training_internal_end_of_batch_is_valid(training);
+  return training_internal_leaving_batch_is_allowed(training);
 }
 
 /**
- * Let the program add one example.
+ * Take one example: let the program add its gradient, and add its part to the divisor.
  *
  * @param const struct training_loop *loop
  *   The loop.
@@ -42,12 +44,12 @@ static int new_batch_is_allowed(const struct training *training) {
  * @return int
  *   0 on success, 1 when the example failed.
  */
-static int add_example(const struct training_loop *loop, size_t place, double *divisor) {
+static int take_example(const struct training_loop *loop, size_t place, double *divisor) {
   double example_divisor = 0.0;
   if (loop->add_example(loop->context, loop->order[place], &example_divisor) != 0) {
     return 1;
   }
-  if (!training_internal_divisor_is_valid(example_divisor)) {
+  if (!training_internal_example_divisor_is_valid(example_divisor)) {
     return 1;
   }
   *divisor += example_divisor;
@@ -72,14 +74,17 @@ static int add_example(const struct training_loop *loop, size_t place, double *d
 static enum training_end run_batch(struct training *training, const struct training_loop *loop, size_t first, size_t count) {
   double divisor = 0.0;
   for (size_t place = first; place < first + count; place++) {
-    if (add_example(loop, place, &divisor) != 0) {
+    if (take_example(loop, place, &divisor) != 0) {
       return TRAINING_END_EXAMPLE_FAILED;
     }
   }
-  if (training_step(training, divisor) != 0) {
+  if (training_step(training, divisor) == 0) {
+    return TRAINING_END_COMPLETE;
+  }
+  if (training_has_failed(training)) {
     return TRAINING_END_STEP_FAILED;
   }
-  return TRAINING_END_COMPLETE;
+  return TRAINING_END_STEP_REFUSED;
 }
 
 /** {@inheritdoc} */

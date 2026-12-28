@@ -37,7 +37,7 @@ int training_internal_settings_are_valid(const struct training_settings *setting
 int training_internal_group_values_are_valid(const double *parameters, int parameter_count, int use_weight_decay);
 
 /**
- * Tell whether `training_step()` can divide by a number, and log why not.
+ * Tell whether `training_step()` can divide the sums by a number, and log why not.
  *
  * @param double divisor
  *   The number.
@@ -45,7 +45,18 @@ int training_internal_group_values_are_valid(const double *parameters, int param
  * @return int
  *   1 when it can, otherwise 0.
  */
-int training_internal_divisor_is_valid(double divisor);
+int training_internal_step_divisor_is_valid(double divisor);
+
+/**
+ * Tell whether an example of a loop gave a right part of the divisor, and log why not.
+ *
+ * @param double divisor
+ *   The part.
+ *
+ * @return int
+ *   1 when it did, otherwise 0.
+ */
+int training_internal_example_divisor_is_valid(double divisor);
 
 /**
  * Tell whether a loop has examples that can be added, and log why not.

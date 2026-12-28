@@ -21,15 +21,21 @@
  *   The training, or NULL.
  * @param const char *reason
  *   The reason that each call has to log.
+ * @param int expected_failed
+ *   1 when a step of it has failed, otherwise 0.
  * @param const char *state
  *   Why it isn't running, for the pass or fail lines.
  *
  * @return int
  *   The number of failed checks.
  */
-static int check_is_not_running(struct training *training, const char *reason, const char *state) {
+static int check_is_not_running(struct training *training, const char *reason, int expected_failed, const char *state) {
   int goes_on = training_goes_on(training);
   int failures = unit_test_report("training_goes_on() says no", goes_on == 0, state);
+  struct case_name silence_name = case_name_with_part("the two questions log nothing", state);
+  int has_failed = training_has_failed(training);
+  failures += unit_test_report("training_has_failed()", has_failed == expected_failed, state);
+  failures += check_silence(silence_name.text);
   const double *buffer = training_begin_gradient(training, 0);
   failures += check_refusal("training_begin_gradient() refuses", buffer == NULL, reason, state);
   int status = training_add_gradient(training, 0);
@@ -55,7 +61,7 @@ static int check_is_not_running(struct training *training, const char *reason, c
  *   The number of failed checks.
  */
 static int check_is_not_started(struct training *training, const char *reason, const char *state) {
-  int failures = check_is_not_running(training, reason, state);
+  int failures = check_is_not_running(training, reason, 0, state);
   const double *gradient = training_last_step_gradient(training, 0);
   failures += check_refusal("training_last_step_gradient() refuses", gradient == NULL, reason, state);
   int status = training_finish_with_best(training);
@@ -101,7 +107,7 @@ static int check_after_the_finish(void) {
   int failures = unit_test_report("training_finish_with_best()", status == 0 && waiting != NULL, "it finishes while a gradient waits");
 
   const char *reason = "training already finished";
-  failures += check_is_not_running(fixture.training, reason, "after the finish");
+  failures += check_is_not_running(fixture.training, reason, 0, "after the finish");
   status = training_finish_with_best(fixture.training);
   failures += check_refusal("training_finish_with_best() refuses", status == 1, reason, "after the finish");
   failures += fixture_check_parameters("the best parameters stay after the finish", &fixture, &fixture_first_parameters);
@@ -110,8 +116,7 @@ static int check_after_the_finish(void) {
 }
 
 /**
- * Let a step fail because a gradient of the second group isn't a number, after the
- * first group has changed.
+ * Let a step fail because a gradient of the second group isn't a number.
  *
  * @param struct training_fixture *fixture
  *   The fixture, started.
@@ -183,11 +188,13 @@ static int check_failed_step_row(const struct failed_step_row *row) {
   status = row->take_step(&fixture);
   failures += unit_test_report("training_step() fails", status == 1, row->name);
   refusal_log_clear();
-  failures += check_is_not_running(fixture.training, "training ended by a failed step", row->name);
+  failures += check_is_not_running(fixture.training, "training ended by a failed step", 1, row->name);
   status = training_finish_with_best(fixture.training);
   failures += unit_test_report("training_finish_with_best() accepts", status == 0, row->name);
   struct case_name best_name = case_name_with_part("the best parameters come back", row->name);
   failures += fixture_check_parameters(best_name.text, &fixture, &best);
+  int has_failed = training_has_failed(fixture.training);
+  failures += unit_test_report("training_has_failed() still says yes after the finish", has_failed != 0, row->name);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -212,7 +219,7 @@ static int check_after_a_failed_step(void) {
 
 /**
  * Check that a training whose step failed before any epoch was the best has nothing
- * to bring back.
+ * to bring back, and needs nothing: the failed step has moved no parameter.
  *
  * @return int
  *   The number of failed checks.
@@ -223,12 +230,11 @@ static int check_failed_step_without_best(void) {
     return fixture_report_failure();
   }
   int status = step_with_bad_gradient(&fixture);
-  int failures = check_refusal("training_step() refuses", status == 1, "adamw_step() refused a gradient or a parameter", "a bad gradient in the first epoch");
-  const struct fixture_values left = fixture.parameters;
+  int failures = check_refusal("training_step() refuses", status == 1, "adamw_step() refuses a gradient or a parameter", "a bad gradient in the first epoch");
   status = training_finish_with_best(fixture.training);
   failures += check_refusal("training_finish_with_best() refuses", status == 1, "no best epoch", "a finish without a best epoch");
-  failures += fixture_check_parameters("the refused finish without a best epoch changes no parameter", &fixture, &left);
-  failures += check_is_not_running(fixture.training, "training ended by a failed step", "after both");
+  failures += fixture_check_parameters("neither the failed step nor the refused finish changes a parameter", &fixture, &fixture_first_parameters);
+  failures += check_is_not_running(fixture.training, "training ended by a failed step", 1, "after both");
   fixture_destroy(&fixture);
   return failures;
 }
@@ -240,7 +246,7 @@ static int check_failed_step_without_best(void) {
  *   The fixture, started.
  */
 static void play_epoch_with_bad_gradient(struct training_fixture *fixture) {
-  // The caller looks at no status here, and in the three functions below.
+  // The caller looks at no status here, and in the functions below.
   (void)step_with_bad_gradient(fixture);
 }
 
@@ -276,6 +282,28 @@ static void play_epoch_without_a_group(struct training_fixture *fixture) {
   (void)fixture_add_gradient(fixture, 0, &fixture_gradients);
   (void)fixture_add_gradient(fixture, 1, &fixture_gradients);
   (void)training_step(fixture->training, 1.0);
+}
+
+/**
+ * Play an epoch without a step.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, started.
+ */
+static void play_epoch_without_step(struct training_fixture *fixture) {
+  (void)fixture_add_example(fixture, &fixture_gradients);
+}
+
+/**
+ * Play an epoch whose step comes too late: the caller adds the epoch before it. So this one
+ * begins with the step of the epoch before.
+ *
+ * @param struct training_fixture *fixture
+ *   The fixture, started.
+ */
+static void play_epoch_with_late_step(struct training_fixture *fixture) {
+  (void)training_step(fixture->training, 1.0);
+  (void)fixture_add_example(fixture, &fixture_gradients);
 }
 
 /**
@@ -355,6 +383,8 @@ static int check_loops_with_wrong_epochs(void) {
     {"a divisor of 0", play_epoch_with_divisor_0, 10},
     {"a gradient that is never added", play_epoch_without_add, 10},
     {"a group without a gradient", play_epoch_without_a_group, 10},
+    {"no step at all", play_epoch_without_step, 10},
+    {"a step that comes after its epoch", play_epoch_with_late_step, 10},
   };
   int failures = 0;
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -416,6 +446,67 @@ static int check_epoch_in_a_batch(void) {
   status = training_finish_with_best(fixture.training);
   failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes with the third epoch");
   failures += fixture_check_parameters("no refused epoch is the best", &fixture, &best);
+  fixture_destroy(&fixture);
+  return failures;
+}
+
+/**
+ * Check a loop that asks before each example if the training goes on: an open batch
+ * doesn't end it.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_question_in_a_batch(void) {
+  struct training_settings settings = fixture_settings;
+  settings.max_epochs = 2;
+  struct training_fixture fixture;
+  if (fixture_start(&fixture, &settings) != 0) {
+    return fixture_report_failure();
+  }
+  int example_count = 0;
+  int status = 0;
+  while (training_goes_on(fixture.training) != 0 && example_count < 100) {
+    status += fixture_add_example(&fixture, &fixture_gradients);
+    example_count++;
+
+    // A batch has 2 examples, and an epoch 4.
+    if (example_count % 2 == 0) {
+      status += training_step(fixture.training, 2.0);
+    }
+    if (example_count % 4 == 0) {
+      status += training_add_epoch(fixture.training, 1.0);
+    }
+  }
+  fixture_destroy(&fixture);
+  return unit_test_report("training_goes_on()", status == 0 && example_count == 8, "a loop that asks before each example has both of its epochs");
+}
+
+/**
+ * Check what is left after the last epoch: a step still moves the model, no epoch can keep it,
+ * and the finish takes it back.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_step_after_the_last_epoch(void) {
+  struct training_settings settings = fixture_settings;
+  settings.max_epochs = 1;
+  struct training_fixture fixture;
+  if (fixture_start(&fixture, &settings) != 0) {
+    return fixture_report_failure();
+  }
+  int status = training_add_epoch(fixture.training, 1.0);
+  int goes_on = training_goes_on(fixture.training);
+  status += fixture_step(&fixture, &fixture_gradients);
+  int failures = unit_test_report("training_step()", status == 0 && goes_on == 0, "it takes a step after the last epoch");
+  int has_moved = (fixture.parameters.rows[0][0] != fixture_first_parameters.rows[0][0]);
+  failures += unit_test_report("training_step()", has_moved, "a step after the last epoch moves the model");
+  status = training_add_epoch(fixture.training, 0.5);
+  failures += check_refusal("training_add_epoch() refuses", status == 1, "no epochs left", "an epoch with the step after the last one");
+  status = training_finish_with_best(fixture.training);
+  failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes after such a step");
+  failures += fixture_check_parameters("the finish takes the step after the last epoch back", &fixture, &fixture_first_parameters);
   fixture_destroy(&fixture);
   return failures;
 }
@@ -504,6 +595,8 @@ int run_training_order_unit_tests(void) {
   failures += check_failed_step_without_best();
   failures += check_loops_with_wrong_epochs();
   failures += check_epoch_in_a_batch();
+  failures += check_question_in_a_batch();
+  failures += check_step_after_the_last_epoch();
   failures += check_last_epoch_in_a_batch();
   failures += check_silence("nothing else was logged by the calls in a wrong order");
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
