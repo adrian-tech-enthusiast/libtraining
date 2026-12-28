@@ -191,7 +191,7 @@ static int add_example(void *context, size_t example, double *divisor_out) {
   double error = line_error(&fit->line, xs[example], ys[example]);
   int status = add_gradient(fit->training, 0, error * xs[example]);
   status += add_gradient(fit->training, 1, error);
-  *divisor_out = 1.0;   // The step takes the mean over the examples.
+  *divisor_out = 1.0; // The step takes the mean over the examples.
   return status;
 }
 
@@ -221,7 +221,7 @@ static int train(struct fit *fit) {
     .order = order,
     .add_example = add_example,
     .compute_loss = compute_loss,
-    .context = fit
+    .context = fit,
   };
   enum training_end end = training_run(fit->training, &loop);
   return (end == TRAINING_END_COMPLETE) ? 0 : 1;
@@ -232,7 +232,7 @@ int main(void) {
     .learning_rate = 0.05,
     .weight_decay = 0.01,
     .patience = 20,
-    .max_epochs = 5000
+    .max_epochs = 5000,
   };
   struct fit fit = {.training = training_create(&settings)};
   int status = train(&fit);
