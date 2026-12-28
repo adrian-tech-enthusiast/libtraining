@@ -21,11 +21,6 @@
 #define START_REQUESTS 18
 
 /**
- * The most rounds of a job, which is more than its requests.
- */
-#define MOST_ROUNDS 30
-
-/**
  * How many groups the list has room for at first.
  */
 #define FIRST_ROOM 16
@@ -266,19 +261,19 @@ static enum allocator_job_result run_short_training(void *context) {
 }
 
 /**
- * Let each request of a short training fail, and all requests after it too.
+ * Let each request of a short training fail, alone and with all requests after it.
  *
  * @return int
  *   The number of failures.
  */
-static int check_memory_that_stays_away(void) {
+static int check_training_without_memory(void) {
   struct allocator_counter *counter = allocator_counter_of_program();
-  struct allocator_counter_report report = allocator_counter_fail_from_each(counter, run_short_training, NULL, MOST_ROUNDS);
+  const struct allocator_counter_job job = {.run = run_short_training, .request_count = SETUP_REQUESTS + START_REQUESTS};
+  char text[ALLOCATOR_COUNTER_TEXT_SIZE];
+  int is_right = allocator_counter_fail_both_ways(counter, &job, text, sizeof(text));
   // The checks above have looked at each message already.
   refusal_log_clear();
-  char text[ALLOCATOR_COUNTER_TEXT_SIZE];
-  int is_right = allocator_counter_describe(&report, SETUP_REQUESTS + START_REQUESTS, text, sizeof(text));
-  return unit_test_report("a short training, with no memory after the first failure", is_right, text);
+  return unit_test_report("a short training without memory", is_right, text);
 }
 
 /** {@inheritdoc} */
@@ -292,6 +287,6 @@ int run_allocation_unit_tests(void) {
     failures += check_end_without_memory(request);
   }
   failures += check_silence("nothing else was logged without memory");
-  failures += check_memory_that_stays_away();
+  failures += check_training_without_memory();
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
