@@ -271,6 +271,7 @@ static int check_training_without_memory(void) {
   const struct allocator_counter_job job = {.run = run_short_training, .request_count = SETUP_REQUESTS + START_REQUESTS};
   char text[ALLOCATOR_COUNTER_TEXT_SIZE];
   int is_right = allocator_counter_fail_both_ways(counter, &job, text, sizeof(text));
+
   // The checks above have looked at each message already.
   refusal_log_clear();
   return unit_test_report("a short training without memory", is_right, text);

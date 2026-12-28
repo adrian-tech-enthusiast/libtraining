@@ -61,7 +61,7 @@ struct settings_row {
 static int check_settings_row(const struct settings_row *row) {
   struct training *training = training_create(&row->settings);
   if (row->reason != NULL) {
-    int is_refused = training == NULL;
+    int is_refused = (training == NULL);
     training_destroy(training);
     return check_refusal("training_create() refuses", is_refused, row->reason, row->name);
   }
