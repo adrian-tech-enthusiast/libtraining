@@ -1158,6 +1158,7 @@ static int check_refused_batches(void) {
   static const struct wrong_batch_row rows[] = {
     {"a batch without an example", 0, 0, "a batch without an example"},
     {"a start behind the last example", 5, 1, past_the_end},
+    {"a start two places behind it", 6, 1, past_the_end},
     {"one example too many", 3, 3, past_the_end},
     {"an end that doesn't fit its type", 1, SIZE_MAX, past_the_end},
   };
