@@ -7,6 +7,7 @@
 #ifndef ARGUMENTS_H
 #define ARGUMENTS_H
 
+#include <stddef.h>
 #include "../include/training.h"
 
 /**
@@ -45,5 +46,42 @@ int training_internal_group_values_are_valid(const double *parameters, int param
  *   1 when it can, otherwise 0.
  */
 int training_internal_divisor_is_valid(double divisor);
+
+/**
+ * Tell whether a loop has examples that can be added, and log why not.
+ *
+ * @param const struct training_loop *loop
+ *   The loop; NULL is refused.
+ *
+ * @return int
+ *   1 when it has, otherwise 0.
+ */
+int training_internal_examples_are_valid(const struct training_loop *loop);
+
+/**
+ * Tell whether a batch lies inside the examples of a loop, and log why not.
+ *
+ * @param const struct training_loop *loop
+ *   The loop, with its examples.
+ * @param size_t first
+ *   The place of the first example in the order.
+ * @param size_t count
+ *   The number of examples in the batch.
+ *
+ * @return int
+ *   1 when it does, otherwise 0.
+ */
+int training_internal_batch_is_valid(const struct training_loop *loop, size_t first, size_t count);
+
+/**
+ * Tell whether a loop has everything for whole epochs, and log why not.
+ *
+ * @param const struct training_loop *loop
+ *   The loop; NULL is refused.
+ *
+ * @return int
+ *   1 when it has, otherwise 0.
+ */
+int training_internal_loop_is_valid(const struct training_loop *loop);
 
 #endif // ARGUMENTS_H

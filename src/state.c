@@ -1,7 +1,7 @@
 /**
  * @file state.c
- * @brief Tell which calls a training allows now: after its start, before its finish, and
- *   until a step fails.
+ * @brief Tell which calls a training allows now: after its start, before its finish, until a
+ *   step fails, and between two batches.
  */
 
 #include <stddef.h>
@@ -49,4 +49,33 @@ int training_internal_has_waiting_gradient(const struct training *training) {
     }
   }
   return 0;
+}
+
+/**
+ * Tell whether a group has a gradient that was added and not stepped yet.
+ *
+ * @param const struct training *training
+ *   The training.
+ *
+ * @return int
+ *   1 when a group has one, otherwise 0.
+ */
+static int has_unstepped_gradient(const struct training *training) {
+  for (size_t i = 0; i < training->group_count; i++) {
+    if (training->groups[i].gradient_count != 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/** {@inheritdoc} */
+int training_internal_end_of_batch_is_valid(const struct training *training) {
+  if (training_internal_has_waiting_gradient(training)) {
+    return training_internal_answer_no("a gradient was begun and not added");
+  }
+  if (has_unstepped_gradient(training)) {
+    return training_internal_answer_no("a gradient was added and not stepped");
+  }
+  return 1;
 }

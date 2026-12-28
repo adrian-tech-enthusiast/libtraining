@@ -7,17 +7,25 @@
  * weights of a layer or its bias. The caller owns the model, the data, the
  * loss and its gradients, the order of the examples and the size of a batch;
  * the library knows numbers only. The caller writes the gradient of one
- * example into the buffer `training_begin_gradient()` gives, adds it with
- * `training_add_gradient()`, and after the last example of the batch calls
- * `training_step()` once. After the last batch of an epoch, `training_add_epoch()`
- * takes the loss on examples that the training didn't learn from, and
- * `training_goes_on()` says if another epoch comes. `training_finish_with_best()`
- * is the end.
+ * example into the buffer `training_begin_gradient()` gives, and adds it with
+ * `training_add_gradient()`. There are two ways from there:
+ *
+ * - `training_run()` has the loop over the epochs and their batches. The caller
+ *   gives it a function that adds one example, and one that computes the loss on
+ *   examples that the training doesn't learn from.
+ * - The caller writes the loop: `training_step()` once after the last example of
+ *   a batch, and `training_add_epoch()` with the held-out loss after the last
+ *   batch of an epoch. `training_goes_on()` says if another epoch comes, and
+ *   `training_finish_with_best()` is the end.
+ *
+ * Both give the same parameters.
  *
  * Every refusal is logged with `logger_log(LOGGER_ERROR, "training", ...)`
  * and returns 1 or NULL, so the reason is the message and the return value
- * only says that it happened. The logger stays silent until a program adds
- * a destination, so a program that never asks for messages sees nothing.
+ * only says that it happened. `training_run()` and `training_run_batch()` also
+ * say what failed, with a value of `enum training_end`. The logger stays silent
+ * until a program adds a destination, so a program that never asks for messages
+ * sees nothing.
  *
  * The groups are stepped in the order in which they were added, and the
  * examples are summed in the order in which they come, and no function draws
@@ -38,6 +46,8 @@
 
 #ifndef TRAINING_H
 #define TRAINING_H
+
+#include <stddef.h>
 
 /**
  * The settings of one training: the learning rate of every group, the weight
@@ -378,6 +388,217 @@ int training_add_epoch(struct training *training, double loss);
  *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
  */
 int training_finish_with_best(struct training *training);
+
+/**
+ * How a batch or a whole training ended.
+ */
+enum training_end {
+
+  /**
+   * Everything was done: the batch has had its step, or the parameters are those of the best
+   * epoch.
+   */
+  TRAINING_END_COMPLETE = 0,
+
+  /**
+   * The call was refused. No function of the program was called, and nothing changed.
+   */
+  TRAINING_END_REFUSED = 1,
+
+  /**
+   * An example failed: its function said so, or it gave a divisor that is not finite, or is
+   * 0 or negative.
+   */
+  TRAINING_END_EXAMPLE_FAILED = 2,
+
+  /**
+   * `training_step()` refused the batch, or the step failed.
+   */
+  TRAINING_END_STEP_FAILED = 3,
+
+  /**
+   * The held-out loss of an epoch failed: its function said so, or it left the training in
+   * the middle of a batch.
+   */
+  TRAINING_END_LOSS_FAILED = 4,
+
+  /**
+   * Every epoch is over, and none had a finite loss, so there are no best parameters. The
+   * parameters stay as the last step left them.
+   */
+  TRAINING_END_NO_BEST_EPOCH = 5,
+};
+
+/**
+ * Add the gradient of one example to every group.
+ *
+ * The function of the program calls `training_begin_gradient()` and
+ * `training_add_gradient()` once for each group. It must not call another function that
+ * changes the training.
+ *
+ * @param void *context
+ *   The program's own data, from the loop.
+ * @param size_t example
+ *   The example: a value of the loop's `order`.
+ * @param double *divisor_out
+ *   Receives what this example adds to the divisor of `training_step()`: 1.0 for the mean
+ *   over the examples, or how much the example counts. It must be finite and positive, and
+ *   it is 0 at the call.
+ *
+ * @return int
+ *   0 on success. Every other value ends the training.
+ */
+typedef int (*training_example_function)(void *context, size_t example, double *divisor_out);
+
+/**
+ * Compute the loss on the held-out examples, with the parameters as they are.
+ *
+ * @param void *context
+ *   The program's own data, from the loop.
+ * @param int epoch
+ *   How many epochs were counted before this one: 0 for the first one of a training.
+ * @param double *loss_out
+ *   Receives the loss, as `training_add_epoch()` takes it: a loss that is not a number or is
+ *   infinite is never the best. It is not a number at the call.
+ *
+ * @return int
+ *   0 on success. Every other value ends the training.
+ */
+typedef int (*training_loss_function)(void *context, int epoch, double *loss_out);
+
+/**
+ * Put the examples of the next epoch in a new order.
+ *
+ * @param void *context
+ *   The program's own data, from the loop.
+ * @param size_t *order
+ *   The order of the epoch before, or the program's own one before the first epoch. The new
+ *   one goes to the same place.
+ * @param size_t example_count
+ *   The number of examples.
+ */
+typedef void (*training_shuffle_function)(void *context, size_t *order, size_t example_count);
+
+/**
+ * What `training_run()` and `training_run_batch()` need to know: the examples, how they come,
+ * and the program's functions.
+ */
+struct training_loop {
+
+  /**
+   * The number of examples in an epoch, at least 1.
+   *
+   * @var size_t example_count.
+   */
+  size_t example_count;
+
+  /**
+   * The number of examples in a batch, at least 1. The last batch of an epoch has what is
+   * left. `training_run_batch()` doesn't read it.
+   *
+   * @var size_t batch_size.
+   */
+  size_t batch_size;
+
+  /**
+   * The examples in the order in which they come: `example_count` values, which stay the
+   * program's. The program fills them before the first call, for instance with 0, 1, 2 and so
+   * on. Only `shuffle` changes them, and each epoch goes on from the order of the one before.
+   *
+   * The library gives a value to `add_example` and knows nothing else about it. So it can be
+   * any number by which the program finds the example.
+   *
+   * @var size_t *order.
+   */
+  size_t *order;
+
+  /**
+   * Adds the gradient of one example.
+   *
+   * @var training_example_function add_example.
+   */
+  training_example_function add_example;
+
+  /**
+   * Computes the held-out loss after each epoch. `training_run_batch()` doesn't call it.
+   *
+   * @var training_loss_function compute_loss.
+   */
+  training_loss_function compute_loss;
+
+  /**
+   * Shuffles the order before each epoch. NULL leaves it as it is. `training_run_batch()`
+   * doesn't call it.
+   *
+   * @var training_shuffle_function shuffle.
+   */
+  training_shuffle_function shuffle;
+
+  /**
+   * The program's own data, which each of its functions gets. It may be NULL.
+   *
+   * @var void *context.
+   */
+  void *context;
+};
+
+/**
+ * Take some of the examples as one batch, with its step.
+ *
+ * Each example is added by the program's function, in the order of the loop. The step
+ * divides by the sum of what the examples gave for the divisor. No epoch is counted, so a
+ * program can check the gradient of one batch with it, or write its own loop.
+ *
+ * When an example fails, the training stands in the middle of the batch: another batch would
+ * be mixed with it, and is refused. `training_finish_with_best()` still gives the best
+ * parameters back.
+ *
+ * @param struct training *training
+ *   The training, started and not finished, and not in the middle of a batch.
+ * @param const struct training_loop *loop
+ *   The examples and the function that adds one.
+ * @param size_t first
+ *   The place of the batch's first example in the order, counted from 0.
+ * @param size_t count
+ *   The number of examples in the batch, at least 1.
+ *
+ * @return enum training_end
+ *   `TRAINING_END_COMPLETE` when the step was taken. `TRAINING_END_REFUSED` when `training`
+ *   is NULL, is not started, is already finished, was ended by a failed step or has a
+ *   gradient that was not stepped yet; when `loop`, its `order` or its `add_example` is NULL,
+ *   or it has no example; or when the batch is empty or runs past the last example. Otherwise
+ *   what failed.
+ */
+enum training_end training_run_batch(struct training *training, const struct training_loop *loop, size_t first, size_t count);
+
+/**
+ * Run a whole training: the epochs with their batches, until no epoch is left, and then the
+ * best parameters.
+ *
+ * Before each epoch, `shuffle` puts the examples in a new order. The epoch takes them in
+ * batches, each with its step, as `training_run_batch()` does. Then `training_add_epoch()`
+ * counts the epoch with the loss of `compute_loss`. When `training_goes_on()` says that no
+ * epoch is left, `training_finish_with_best()` ends the training. The same calls written out
+ * by hand give the same parameters bit for bit.
+ *
+ * A training that has counted epochs before goes on behind them. When something fails, the
+ * parameters are those of the last step, and `training_finish_with_best()` still gives the
+ * best ones back, if an epoch was the best.
+ *
+ * @param struct training *training
+ *   The training, started and not finished, and not in the middle of a batch.
+ * @param const struct training_loop *loop
+ *   The examples, the size of a batch, and the program's functions.
+ *
+ * @return enum training_end
+ *   `TRAINING_END_COMPLETE` when the parameters are those of the best epoch.
+ *   `TRAINING_END_REFUSED` for the reasons of `training_run_batch()`, and when `compute_loss`
+ *   is NULL or the batch size is 0. Otherwise what failed.
+ *
+ * @see https://www.deeplearningbook.org/contents/regularization.html
+ *   Goodfellow, Bengio and Courville, 2016, section 7.8, algorithm 7.1.
+ */
+enum training_end training_run(struct training *training, const struct training_loop *loop);
 
 /**
  * Give the number of parameters of all groups of a training.
