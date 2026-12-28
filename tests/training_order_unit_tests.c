@@ -327,6 +327,7 @@ static int check_wrong_epoch_row(const struct wrong_epoch_row *row) {
   int refused_epochs = 0;
   while (training_goes_on(fixture.training) != 0 && wrong_epochs < 100) {
     row->play_epoch(&fixture);
+
     // The loss is better than the best one. It must not count.
     refused_epochs += training_add_epoch(fixture.training, 0.5);
     wrong_epochs = wrong_epochs + 1;
