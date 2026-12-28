@@ -619,7 +619,8 @@ static int check_last_gradient_ends(void) {
  * Check that the last gradient is the mean of its batch, that nothing of the first
  * batch is left in the second one, and that it can be read after the finish.
  *
- * No divisor is 1, so a sum that isn't divided is another number.
+ * No divisor is 1, so a sum that isn't divided is another number. The second one is 3: the
+ * product with a third is rounded twice, and gives other last digits.
  *
  * @return int
  *   The number of failed checks.
@@ -627,7 +628,7 @@ static int check_last_gradient_ends(void) {
 static int check_two_batches(void) {
   const struct fixture_values nothing = {{{0.0}}};
   const struct fixture_values first_mean = mean_of_two(&fixture_gradients, &other_gradients, 4.0);
-  const struct fixture_values second_mean = mean_of_two(&other_gradients, &nothing, 2.0);
+  const struct fixture_values second_mean = mean_of_two(&other_gradients, &nothing, 3.0);
   struct training_fixture fixture;
   if (fixture_start(&fixture, &fixture_settings) != 0) {
     return fixture_report_failure();
@@ -639,7 +640,7 @@ static int check_two_batches(void) {
   failures += check_last_gradient("the mean of the first batch", &fixture, &first_mean);
 
   status = fixture_add_example(&fixture, &other_gradients);
-  status += training_step(fixture.training, 2.0);
+  status += training_step(fixture.training, 3.0);
   status += training_add_epoch(fixture.training, 1.0);
   status += training_finish_with_best(fixture.training);
   failures += unit_test_report("training_finish_with_best()", status == 0, "it finishes after the second batch");

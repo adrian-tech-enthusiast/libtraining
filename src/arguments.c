@@ -4,39 +4,11 @@
  *   a step.
  */
 
-#include <math.h>
 #include <stddef.h>
 #include <adamw.h>
+#include <num.h>
 #include "arguments.h"
 #include "refusal.h"
-
-/**
- * Tell whether a value is finite and above 0. A comparison alone would let
- * infinity through.
- *
- * @param double value
- *   The value.
- *
- * @return int
- *   1 when it is, otherwise 0.
- */
-static int is_finite_positive(double value) {
-  return isfinite(value) && value > 0.0;
-}
-
-/**
- * Tell whether a value is finite, and 0 or above. A comparison alone would
- * let infinity through.
- *
- * @param double value
- *   The value.
- *
- * @return int
- *   1 when it is, otherwise 0.
- */
-static int is_finite_non_negative(double value) {
-  return isfinite(value) && value >= 0.0;
-}
 
 /**
  * Tell whether each step keeps a part of a parameter. It multiplies a parameter by
@@ -65,13 +37,13 @@ static int training_decay_keeps_a_part(const struct training_settings *settings)
  *   1 when it does, otherwise 0.
  */
 static int training_rates_are_valid(const struct training_settings *settings) {
-  if (!is_finite_positive(settings->learning_rate)) {
+  if (!num_is_finite_positive(settings->learning_rate)) {
     return training_internal_answer_no("learning rate is not finite or not positive");
   }
   if (settings->learning_rate > ADAMW_LARGEST_LEARNING_RATE) {
     return training_internal_answer_no("learning rate is above ADAMW_LARGEST_LEARNING_RATE");
   }
-  if (!is_finite_non_negative(settings->weight_decay)) {
+  if (!num_is_finite_non_negative(settings->weight_decay)) {
     return training_internal_answer_no("weight decay is not finite or negative");
   }
   if (!training_decay_keeps_a_part(settings)) {
@@ -113,7 +85,7 @@ int training_internal_group_values_are_valid(const double *parameters, int param
 
 /** {@inheritdoc} */
 int training_internal_divisor_is_valid(double divisor) {
-  if (!is_finite_positive(divisor)) {
+  if (!num_is_finite_positive(divisor)) {
     return training_internal_answer_no("divisor is not finite or not positive");
   }
   return 1;

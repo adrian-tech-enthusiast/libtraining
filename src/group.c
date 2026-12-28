@@ -6,9 +6,9 @@
 
 #include <float.h>
 #include <stddef.h>
-#include <string.h>
 #include <adamw.h>
 #include <allocator.h>
+#include <num.h>
 #include "group.h"
 
 /**
@@ -16,67 +16,6 @@
  * with the message.
  */
 _Static_assert(DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "libtraining needs the usual double of 64 bits (IEEE 754): its results depend on how that rounds");
-
-/**
- * Set every value of an array to zero again.
- *
- * @param double *values
- *   The array to clear.
- * @param int count
- *   How many values it holds.
- */
-static void training_zero_array(double *values, int count) {
-  for (int i = 0; i < count; i++) {
-    values[i] = 0.0;
-  }
-}
-
-/**
- * Add an array to another one, value by value.
- *
- * @param double *sums
- *   The array that takes the sums.
- * @param const double *values
- *   The array to add.
- * @param int count
- *   How many values each of them holds.
- */
-static void training_add_array(double *sums, const double *values, int count) {
-  for (int i = 0; i < count; i++) {
-    sums[i] = sums[i] + values[i];
-  }
-}
-
-/**
- * Divide every value of an array.
- *
- * @param double *values
- *   The array to divide.
- * @param int count
- *   How many values it holds.
- * @param double divisor
- *   What each value is divided by.
- */
-static void training_divide_array(double *values, int count, double divisor) {
-  for (int i = 0; i < count; i++) {
-    values[i] = values[i] / divisor;
-  }
-}
-
-/**
- * Copy an array into another one, bit for bit.
- *
- * @param double *destination
- *   The array to copy into.
- * @param const double *values
- *   The array to copy.
- * @param int count
- *   How many values each of them holds.
- */
-static void training_copy_array(double *destination, const double *values, int count) {
-  size_t byte_count = (size_t)count * sizeof(double);
-  memcpy(destination, values, byte_count);
-}
 
 /** {@inheritdoc} */
 void training_internal_group_initialize(struct training_group *group, double *parameters, int parameter_count, int use_weight_decay) {
@@ -173,13 +112,13 @@ void training_internal_group_free_workspace(struct training_group *group) {
  *   The group.
  */
 static void training_group_begin_batch(struct training_group *group) {
-  training_zero_array(group->gradient_sum, group->parameter_count);
+  num_fill(0.0, group->gradient_sum, (size_t)group->parameter_count);
   group->has_step_gradient = 0;
 }
 
 /** {@inheritdoc} */
 double* training_internal_group_begin_gradient(struct training_group *group) {
-  training_zero_array(group->gradient, group->parameter_count);
+  num_fill(0.0, group->gradient, (size_t)group->parameter_count);
   group->has_waiting_gradient = 1;
   return group->gradient;
 }
@@ -189,14 +128,14 @@ void training_internal_group_add_gradient(struct training_group *group) {
   if (group->gradient_count == 0) {
     training_group_begin_batch(group);
   }
-  training_add_array(group->gradient_sum, group->gradient, group->parameter_count);
+  num_add(group->gradient_sum, group->gradient, group->gradient_sum, (size_t)group->parameter_count);
   group->gradient_count = group->gradient_count + 1;
   group->has_waiting_gradient = 0;
 }
 
 /** {@inheritdoc} */
 int training_internal_group_step(struct training_group *group, double divisor) {
-  training_divide_array(group->gradient_sum, group->parameter_count, divisor);
+  num_divide(divisor, group->gradient_sum, group->gradient_sum, (size_t)group->parameter_count);
   if (adamw_step(group->state, group->parameters, group->gradient_sum) != 0) {
     return 1;
   }
@@ -207,10 +146,10 @@ int training_internal_group_step(struct training_group *group, double divisor) {
 
 /** {@inheritdoc} */
 void training_internal_group_save_parameters(struct training_group *group) {
-  training_copy_array(group->best_parameters, group->parameters, group->parameter_count);
+  num_copy(group->parameters, group->best_parameters, (size_t)group->parameter_count);
 }
 
 /** {@inheritdoc} */
 void training_internal_group_restore_parameters(struct training_group *group) {
-  training_copy_array(group->parameters, group->best_parameters, group->parameter_count);
+  num_copy(group->best_parameters, group->parameters, (size_t)group->parameter_count);
 }

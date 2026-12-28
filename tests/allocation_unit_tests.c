@@ -21,6 +21,11 @@
 #define START_REQUESTS 18
 
 /**
+ * The most rounds of a job, which is more than its requests.
+ */
+#define MOST_ROUNDS 30
+
+/**
  * How many groups the list has room for at first.
  */
 #define FIRST_ROOM 16
@@ -240,6 +245,42 @@ static int check_end_without_memory(size_t request) {
   return failures + unit_test_report("training_destroy()", left_count == block_count, rest_name.text);
 }
 
+/**
+ * Create a training, start it, take one step, and destroy it.
+ *
+ * @param void *context
+ *   Nothing.
+ *
+ * @return enum allocator_job_result
+ *   What became of it.
+ */
+static enum allocator_job_result run_short_training(void *context) {
+  (void)context;
+  struct training_fixture fixture;
+  if (fixture_start(&fixture, &fixture_settings) != 0) {
+    return ALLOCATOR_JOB_FAILED;
+  }
+  int status = fixture_step(&fixture, &fixture_gradients);
+  fixture_destroy(&fixture);
+  return (status == 0) ? ALLOCATOR_JOB_DONE : ALLOCATOR_JOB_WRONG;
+}
+
+/**
+ * Let each request of a short training fail, and all requests after it too.
+ *
+ * @return int
+ *   The number of failures.
+ */
+static int check_memory_that_stays_away(void) {
+  struct allocator_counter *counter = allocator_counter_of_program();
+  struct allocator_counter_report report = allocator_counter_fail_from_each(counter, run_short_training, NULL, MOST_ROUNDS);
+  // The checks above have looked at each message already.
+  refusal_log_clear();
+  char text[ALLOCATOR_COUNTER_TEXT_SIZE];
+  int is_right = allocator_counter_describe(&report, SETUP_REQUESTS + START_REQUESTS, text, sizeof(text));
+  return unit_test_report("a short training, with no memory after the first failure", is_right, text);
+}
+
 /** {@inheritdoc} */
 int run_allocation_unit_tests(void) {
   int failures = check_request_count();
@@ -251,5 +292,6 @@ int run_allocation_unit_tests(void) {
     failures += check_end_without_memory(request);
   }
   failures += check_silence("nothing else was logged without memory");
+  failures += check_memory_that_stays_away();
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
