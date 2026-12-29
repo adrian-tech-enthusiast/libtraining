@@ -14,7 +14,7 @@ permissions:
 jobs:
   checks:
     name: Checks
-    uses: adrian-tech-enthusiast/c-library-ci/.github/workflows/checks.yml@c2c6c9caece1bf97d8fe262d1bc154ea3a2cbb76  # v1.27.0
+    uses: adrian-tech-enthusiast/c-library-ci/.github/workflows/checks.yml@1d0ff025f7574cd48ec4f8db3b2c0fd948fdf3d4  # v1.28.0
 
   # The one check a rule on main waits for: a job of its own, because GitHub
   # shows the shared ones under other names. Without always(), a failed check

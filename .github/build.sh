@@ -10,12 +10,12 @@
 #
 # @usage
 #   .github/build.sh              # the library and its tests, into bin/
-#   .github/build.sh sanitizers   # or valgrind, analyzer, linters or coverage
+#   .github/build.sh sanitizers   # or thread-sanitizer, valgrind, analyzer, linters or coverage
 #
 # Environment:
 #   C_LIBRARY_CI_PATH  a local copy of c-library-ci to use instead
 
-COMMIT='c2c6c9caece1bf97d8fe262d1bc154ea3a2cbb76';   # c-library-ci v1.27.0; the two workflows name the same one.
+COMMIT='1d0ff025f7574cd48ec4f8db3b2c0fd948fdf3d4';   # c-library-ci v1.28.0; the two workflows name the same one.
 REPOSITORY='https://github.com/adrian-tech-enthusiast/c-library-ci.git';
 FETCH_PAUSES=(5 20 60);   # The seconds before each further try: GitHub can refuse many jobs that start together.
 
@@ -27,9 +27,12 @@ PROJECT_PATH=$(dirname "$github_path");
 # Fetch the shared scripts, unless an earlier run did.
 shared_path=${C_LIBRARY_CI_PATH:-$PROJECT_PATH/build/c-library-ci/$COMMIT};
 if [ ! -d "$shared_path" ]; then
-  mkdir -p "$PROJECT_PATH/build/c-library-ci";
-  fetch_path=$(mktemp -d "$PROJECT_PATH/build/c-library-ci/fetch.XXXXXX");
-  git init --quiet "$fetch_path";
+  # Without a repository of its own, git would work in the one around it, which is this library's.
+  mkdir -p "$PROJECT_PATH/build/c-library-ci" && fetch_path=$(mktemp -d "$PROJECT_PATH/build/c-library-ci/fetch.XXXXXX") && git init --quiet "$fetch_path";
+  if [ $? -ne 0 ]; then
+    echo "Error: cannot create a repository in $PROJECT_PATH/build/c-library-ci." >&2;
+    exit 1;
+  fi;
   # No pause stands behind the last try.
   for pause in "${FETCH_PAUSES[@]}" ''; do
     git -C "$fetch_path" fetch --quiet --depth 1 "$REPOSITORY" "$COMMIT" && break;
