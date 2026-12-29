@@ -95,16 +95,16 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [3.2.2](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v3.2.2) or later | gives the memory, and lets your program replace where it comes from |
-| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.1.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.1.0) or later | takes one AdamW step on each group |
-| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.0.3](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.0.3) or later | logs why a call was refused, through the message interface |
+| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [3.2.3](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v3.2.3) or later | gives the memory, and lets your program replace where it comes from |
+| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.1.1](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.1.1) or later | takes one AdamW step on each group |
+| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.1.0](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.1.0) or later | logs why a call was refused, through the message interface |
 
 The build also needs this one, which is only a header. `.github/build.sh` fetches it. A program that
 uses libtraining doesn't need it:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [1.6.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v1.6.0) or later | answers small questions about numbers |
+| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [1.8.1](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v1.8.1) or later | answers small questions about numbers |
 
 Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest) and
 [libprng](https://github.com/adrian-tech-enthusiast/libprng), and `.github/build.sh` fetches them.
@@ -114,12 +114,12 @@ Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest)
 The newest version is on the
 [releases page](https://github.com/adrian-tech-enthusiast/libtraining/releases).
 Install the three libraries above first. These commands then install
-version 2.2.0:
+version 2.2.1:
 
 1. Download the library and its header:
 
    ```bash
-   VERSION=v2.2.0
+   VERSION=v2.2.1
    sudo curl -fL https://raw.githubusercontent.com/adrian-tech-enthusiast/libtraining/$VERSION/include/training.h -o /usr/local/include/training.h
    sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so -o /usr/local/lib/libtraining.so
    ```
