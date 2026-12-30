@@ -1,3 +1,16 @@
+# +----------------------------------------------------------------------+
+# | Copyright 2026 Adrián Morelos                                        |
+# +----------------------------------------------------------------------+
+# | This source file is subject to the Apache License 2.0 that is        |
+# | bundled with this package in the file LICENSE, and is available      |
+# | through the World Wide Web at                                        |
+# | <https://www.apache.org/licenses/LICENSE-2.0>.                       |
+# |                                                                      |
+# | SPDX-License-Identifier: Apache-2.0                                  |
+# +----------------------------------------------------------------------+
+# | Author: Adrián Morelos <https://github.com/adrian-tech-enthusiast>   |
+# +----------------------------------------------------------------------+
+
 name: Release
 
 on:
@@ -11,4 +24,4 @@ permissions:
 jobs:
   release:
     name: Release
-    uses: adrian-tech-enthusiast/c-library-ci/.github/workflows/release.yml@1d0ff025f7574cd48ec4f8db3b2c0fd948fdf3d4  # v1.28.0
+    uses: adrian-tech-enthusiast/c-library-ci/.github/workflows/release.yml@c1eccd7e53f075f527794956780dad7c49a547d0  # v1.33.0
