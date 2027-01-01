@@ -64,8 +64,8 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [4.0.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v4.0.0) or later | gives the memory, lets your program replace where it comes from, and tells whether two arrays share memory |
-| [libparameter](https://github.com/adrian-tech-enthusiast/libparameter#installation) | [1.0.0](https://github.com/adrian-tech-enthusiast/libparameter/releases/tag/v1.0.0) or later | has the type of the list of parameters, and limits the gradient |
+| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [4.2.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v4.2.0) or later | gives the memory, lets your program replace where it comes from, and tells whether two arrays share memory |
+| [libparameter](https://github.com/adrian-tech-enthusiast/libparameter#installation) | [1.0.1](https://github.com/adrian-tech-enthusiast/libparameter/releases/tag/v1.0.1) or later | has the type of the list of parameters, and limits the gradient |
 | [libprng](https://github.com/adrian-tech-enthusiast/libprng#installation) | [4.0.0](https://github.com/adrian-tech-enthusiast/libprng/releases/tag/v4.0.0) or later | shuffles the examples |
 | [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [4.0.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v4.0.0) or later | takes the steps |
 
@@ -74,7 +74,7 @@ uses libtraining doesn't need it:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [2.0.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v2.0.0) or later | copies and adds numbers, and answers small questions about them |
+| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [2.2.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v2.2.0) or later | copies and adds numbers, and answers small questions about them |
 
 Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest), and
 `.github/build.sh` fetches it.
@@ -83,12 +83,12 @@ Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest)
 
 The newest version is on the
 [releases page](https://github.com/adrian-tech-enthusiast/libtraining/releases).
-Install the four libraries above first. These commands then install version 3.0.0:
+Install the four libraries above first. These commands then install version 3.0.1:
 
 1. Download the library and its three headers:
 
    ```bash
-   VERSION=v3.0.0
+   VERSION=v3.0.1
    sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so.3 -o /usr/local/lib/libtraining.so.3
    sudo ln -sf libtraining.so.3 /usr/local/lib/libtraining.so
    for header in training training_steps training_status_codes; do
