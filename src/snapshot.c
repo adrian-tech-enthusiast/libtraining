@@ -34,6 +34,11 @@
 #include "state.h"
 
 /**
+ * How many arrays a snapshot has: the parameters, the best ones, the two moments and the order.
+ */
+#define SNAPSHOT_ARRAY_COUNT 5
+
+/**
  * Tell whether a snapshot has its five arrays.
  *
  * @param const struct training_snapshot *snapshot
@@ -50,45 +55,43 @@ static bool has_arrays(const struct training_snapshot *snapshot) {
 }
 
 /**
- * Tell whether the five arrays of a snapshot are apart from each other.
+ * List the five arrays of a snapshot.
  *
  * @param const struct training_snapshot *snapshot
  *   The snapshot, with its sizes checked.
- *
- * @return bool
- *   true when no two of them share memory; otherwise false.
+ * @param struct allocator_block *arrays_out
+ *   Receives the SNAPSHOT_ARRAY_COUNT arrays.
  */
-static bool are_arrays_apart(const struct training_snapshot *snapshot) {
+static void list_arrays(const struct training_snapshot *snapshot, struct allocator_block arrays_out[static SNAPSHOT_ARRAY_COUNT]) {
   size_t count = snapshot->optimizer.value_count;
-  struct allocator_block parameters = allocator_written_doubles(snapshot->parameters, count);
-  struct allocator_block best_parameters = allocator_written_doubles(snapshot->best_parameters, count);
-  struct allocator_block first_moments = allocator_written_doubles(snapshot->optimizer.first_moments, count);
-  struct allocator_block second_moments = allocator_written_doubles(snapshot->optimizer.second_moments, count);
-  struct allocator_block order = {.start = snapshot->order, .size = snapshot->example_count * sizeof(*snapshot->order), .is_written = true};
-  const struct allocator_block blocks[] = {parameters, best_parameters, first_moments, second_moments, order};
-  return allocator_are_apart(blocks, sizeof(blocks) / sizeof(blocks[0]));
+  arrays_out[0] = allocator_written_doubles(snapshot->parameters, count);
+  arrays_out[1] = allocator_written_doubles(snapshot->best_parameters, count);
+  arrays_out[2] = allocator_written_doubles(snapshot->optimizer.first_moments, count);
+  arrays_out[3] = allocator_written_doubles(snapshot->optimizer.second_moments, count);
+  arrays_out[4] = (struct allocator_block){.start = snapshot->order, .size = snapshot->example_count * sizeof(*snapshot->order), .is_written = true};
 }
 
 /**
- * Tell whether one of a snapshot's two arrays of parameters shares memory with the parameters of
- * the model. Such a snapshot would change with the next step.
+ * Tell whether one of a snapshot's arrays shares memory with a parameter of the model or with its
+ * gradient. Taking such a snapshot would write over the model, and the next step over the snapshot.
  *
  * @param const struct training *training
  *   The training.
- * @param const struct training_snapshot *snapshot
- *   The snapshot, with its sizes checked.
+ * @param const struct allocator_block *arrays
+ *   The SNAPSHOT_ARRAY_COUNT arrays of the snapshot.
  *
  * @return bool
  *   true when one does; otherwise false.
  */
-static bool has_model_arrays(const struct training *training, const struct training_snapshot *snapshot) {
-  size_t size = training->value_count * sizeof(double);
+static bool has_model_arrays(const struct training *training, const struct allocator_block *arrays) {
   for (size_t i = 0; i < training->block_count; i++) {
-    const double *values = training->blocks[i].values;
-    size_t block_size = training->blocks[i].count * sizeof(double);
-    bool is_shared = allocator_are_overlapping(snapshot->parameters, size, values, block_size);
-    if (is_shared || allocator_are_overlapping(snapshot->best_parameters, size, values, block_size)) {
-      return true;
+    const struct parameter_block *block = &training->blocks[i];
+    size_t size = block->count * sizeof(double);
+    for (size_t j = 0; j < SNAPSHOT_ARRAY_COUNT; j++) {
+      bool is_shared = allocator_are_overlapping(arrays[j].start, arrays[j].size, block->values, size);
+      if (is_shared || allocator_are_overlapping(arrays[j].start, arrays[j].size, block->gradient, size)) {
+        return true;
+      }
     }
   }
   return false;
@@ -112,7 +115,9 @@ static enum training_status check_arrays(const struct training *training, const 
   if (snapshot->example_count != training->examples.count || snapshot->optimizer.value_count != training->value_count) {
     return TRAINING_WRONG_FORM;
   }
-  bool has_own_arrays = (are_arrays_apart(snapshot) && !has_model_arrays(training, snapshot));
+  struct allocator_block arrays[SNAPSHOT_ARRAY_COUNT];
+  list_arrays(snapshot, arrays);
+  bool has_own_arrays = (allocator_are_apart(arrays, SNAPSHOT_ARRAY_COUNT) && !has_model_arrays(training, arrays));
   return has_own_arrays ? TRAINING_OK : TRAINING_BAD_ARGUMENT;
 }
 

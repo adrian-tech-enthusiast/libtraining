@@ -120,6 +120,10 @@ static enum training_status create_arrays(struct training *training, const struc
  *   TRAINING_OK, TRAINING_BAD_LIST or TRAINING_NO_MEMORY. The training keeps what there was.
  */
 static enum training_status start(struct training *training, const struct parameter_block *blocks, size_t block_count) {
+  training->block_count = block_count;
+  if (parameter_count_values(blocks, block_count, &training->value_count) != PARAMETER_OK) {
+    return TRAINING_BAD_LIST;
+  }
   enum adamw_status status = adamw_create(blocks, block_count, &training->settings.optimizer, &training->optimizer);
   if (status == ADAMW_NO_MEMORY) {
     return TRAINING_NO_MEMORY;
@@ -129,8 +133,6 @@ static enum training_status start(struct training *training, const struct parame
   if (status != ADAMW_OK) {
     return TRAINING_BAD_LIST;
   }
-  training->block_count = block_count;
-  (void)parameter_count_values(blocks, block_count, &training->value_count); // The optimizer has checked the list.
   return create_arrays(training, blocks);
 }
 

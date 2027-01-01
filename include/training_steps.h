@@ -206,10 +206,10 @@ enum training_status training_set_learning_rate(struct training *training, doubl
  *   The snapshot, with its arrays and their sizes.
  *
  * @return enum training_status
- *   TRAINING_OK. TRAINING_BAD_ARGUMENT when a pointer is NULL, when two arrays share memory, or
- *   when one of the parameters is the model's own. TRAINING_WRONG_FORM for other sizes than the
- *   training's. TRAINING_BUSY. TRAINING_NO_EPOCH_LEFT when the training has ended. Nothing is
- *   written then.
+ *   TRAINING_OK. TRAINING_BAD_ARGUMENT when a pointer is NULL, and when an array shares memory with
+ *   another one, with a parameter of the model or with a gradient. TRAINING_WRONG_FORM for other
+ *   sizes than the training's. TRAINING_BUSY. TRAINING_NO_EPOCH_LEFT when the training has ended.
+ *   Nothing is written then.
  */
 enum training_status training_take_snapshot(const struct training *training, struct training_snapshot *snapshot);
 

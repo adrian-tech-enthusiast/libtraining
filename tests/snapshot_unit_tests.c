@@ -255,6 +255,21 @@ enum snapshot_mistake {
   MISTAKE_MODEL_BEST_PARAMETERS,
 
   /**
+   * The first moments stand in the model's parameters.
+   */
+  MISTAKE_MODEL_FIRST_MOMENTS,
+
+  /**
+   * The second moments stand in the model's gradient.
+   */
+  MISTAKE_MODEL_SECOND_MOMENTS,
+
+  /**
+   * The order stands in the model's gradient.
+   */
+  MISTAKE_MODEL_ORDER,
+
+  /**
    * A parameter is NaN.
    */
   MISTAKE_NAN_PARAMETER,
@@ -353,6 +368,15 @@ static void spoil_arrays(struct training_snapshot *snapshot, struct test_program
   }
   if (mistake == MISTAKE_MODEL_BEST_PARAMETERS) {
     snapshot->best_parameters = program->values;
+  }
+  if (mistake == MISTAKE_MODEL_FIRST_MOMENTS) {
+    snapshot->optimizer.first_moments = program->values;
+  }
+  if (mistake == MISTAKE_MODEL_SECOND_MOMENTS) {
+    snapshot->optimizer.second_moments = program->gradient;
+  }
+  if (mistake == MISTAKE_MODEL_ORDER) {
+    snapshot->order = (size_t *)(void *)program->gradient;
   }
 }
 
@@ -507,6 +531,9 @@ static int check_mistakes(void) {
     {"an order in the array of the moments", MISTAKE_ORDER_IN_MOMENTS, TRAINING_BAD_ARGUMENT},
     {"the parameters of the model itself", MISTAKE_MODEL_PARAMETERS, TRAINING_BAD_ARGUMENT},
     {"the best parameters in the model itself", MISTAKE_MODEL_BEST_PARAMETERS, TRAINING_BAD_ARGUMENT},
+    {"the first moments in the parameters of the model", MISTAKE_MODEL_FIRST_MOMENTS, TRAINING_BAD_ARGUMENT},
+    {"the second moments in the gradient of the model", MISTAKE_MODEL_SECOND_MOMENTS, TRAINING_BAD_ARGUMENT},
+    {"the order in the gradient of the model", MISTAKE_MODEL_ORDER, TRAINING_BAD_ARGUMENT},
   };
   static const struct mistake_case number_cases[] = {
     {"a parameter that is NaN", MISTAKE_NAN_PARAMETER, TRAINING_NOT_FINITE},
