@@ -21,12 +21,14 @@
 #ifndef BATCH_UNIT_TESTS_H
 #define BATCH_UNIT_TESTS_H
 
+#include <stddef.h>
+
 /**
  * Run the unit tests of one batch: its mean gradient, and its step.
  *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ * @return size_t
+ *   The number of failed checks.
  */
-int run_batch_unit_tests(void);
+size_t run_batch_unit_tests(void);
 
 #endif // BATCH_UNIT_TESTS_H

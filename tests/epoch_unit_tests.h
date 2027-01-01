@@ -21,12 +21,14 @@
 #ifndef EPOCH_UNIT_TESTS_H
 #define EPOCH_UNIT_TESTS_H
 
+#include <stddef.h>
+
 /**
  * Run the unit tests of the epochs, and the best one.
  *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ * @return size_t
+ *   The number of failed checks.
  */
-int run_epoch_unit_tests(void);
+size_t run_epoch_unit_tests(void);
 
 #endif // EPOCH_UNIT_TESTS_H

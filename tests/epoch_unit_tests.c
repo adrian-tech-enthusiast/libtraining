@@ -22,7 +22,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <test.h>
 #include "../include/training.h"
@@ -104,10 +103,10 @@ static const struct loss_case loss_cases[] = {
  * @param const struct loss_case *row
  *   The losses and what they have to give.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_losses(const struct loss_case *row) {
+static size_t check_losses(const struct loss_case *row) {
   struct test_program program;
   start_program(&program);
   program.losses = row->losses;
@@ -118,21 +117,21 @@ static int check_losses(const struct loss_case *row) {
   bool has_best = (row->best_epoch != SIZE_MAX);
   enum training_status expected = has_best ? TRAINING_OK : TRAINING_NO_BEST_EPOCH;
   enum training_status status = training_run(training, NULL);
-  int failures = unit_test_report("training_run() says how it ended for", status == expected, row->name);
+  size_t failures = unit_test_report("training_run() says how it ended for", row->name, status == expected);
   struct training_progress progress = training_measure_progress(training);
-  failures += unit_test_report("the number of epochs for", progress.epoch_count == row->epoch_count && program.loss_calls == row->epoch_count, row->name);
+  failures += unit_test_report("the number of epochs for", row->name, progress.epoch_count == row->epoch_count && program.loss_calls == row->epoch_count);
   double best_loss = has_best ? row->losses[row->best_epoch] : (double)NAN;
   bool is_loss_right = unit_test_is_same_number(progress.best_loss, best_loss);
-  failures += unit_test_report("the best epoch for", progress.best_epoch == row->best_epoch && is_loss_right, row->name);
+  failures += unit_test_report("the best epoch for", row->name, progress.best_epoch == row->best_epoch && is_loss_right);
 
   // Without a best epoch, the parameters are those of the last step.
   size_t kept_epoch = has_best ? row->best_epoch : row->epoch_count - 1;
   failures += unit_test_identical(row->name, program.values, program.values_at_loss[kept_epoch], PROGRAM_VALUES);
   bool has_epoch_left = training_has_epoch_left(training);
-  failures += unit_test_report("no epoch is left after", !has_epoch_left, row->name);
+  failures += unit_test_report("no epoch is left after", row->name, !has_epoch_left);
   status = training_run(training, NULL);
   enum training_status expected_again = has_best ? TRAINING_NO_EPOCH_LEFT : TRAINING_NO_BEST_EPOCH;
-  failures += unit_test_report("a second training_run() says the same after", status == expected_again && program.loss_calls == row->epoch_count, row->name);
+  failures += unit_test_report("a second training_run() says the same after", row->name, status == expected_again && program.loss_calls == row->epoch_count);
   training_destroy(&training);
   return failures;
 }
@@ -141,35 +140,35 @@ static int check_losses(const struct loss_case *row) {
  * Check that every call is refused when a training has ended, and that the parameters stay those of
  * the best epoch.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_after_the_end(void) {
+static size_t check_after_the_end(void) {
   struct test_program program;
   start_program(&program);
   struct training_settings settings = usual_settings();
   struct training *training = create_program_training(&program, &settings);
   enum training_status status = training_run_epoch(training, NULL);
-  int failures = unit_test_report("training_run_epoch()", status == TRAINING_OK, "it runs one epoch");
+  size_t failures = unit_test_report("training_run_epoch()", "it runs one epoch", status == TRAINING_OK);
   status = training_finish_with_best(training);
-  failures += unit_test_report("training_finish_with_best()", status == TRAINING_OK, "it ends a training that has epochs left");
+  failures += unit_test_report("training_finish_with_best()", "it ends a training that has epochs left", status == TRAINING_OK);
   bool has_epoch_left = training_has_epoch_left(training);
-  failures += unit_test_report("training_has_epoch_left()", !has_epoch_left, "it says no after the end");
+  failures += unit_test_report("training_has_epoch_left()", "it says no after the end", !has_epoch_left);
   size_t call_count = program.example_calls;
   struct training_error error = {0};
   status = training_run(training, &error);
-  failures += unit_test_report("training_run()", status == TRAINING_NO_EPOCH_LEFT && error.epoch == 1, "it is refused after the end");
+  failures += unit_test_report("training_run()", "it is refused after the end", status == TRAINING_NO_EPOCH_LEFT && error.epoch == 1);
   status = training_run_epoch(training, NULL);
-  failures += unit_test_report("training_run_epoch()", status == TRAINING_NO_EPOCH_LEFT, "it is refused after the end");
+  failures += unit_test_report("training_run_epoch()", "it is refused after the end", status == TRAINING_NO_EPOCH_LEFT);
   status = training_run_batch(training, 0, 1, NULL);
-  failures += unit_test_report("training_run_batch()", status == TRAINING_NO_EPOCH_LEFT, "it is refused after the end");
+  failures += unit_test_report("training_run_batch()", "it is refused after the end", status == TRAINING_NO_EPOCH_LEFT);
   status = training_average_batch(training, 0, 1, NULL);
-  failures += unit_test_report("training_average_batch()", status == TRAINING_NO_EPOCH_LEFT, "it is refused after the end");
+  failures += unit_test_report("training_average_batch()", "it is refused after the end", status == TRAINING_NO_EPOCH_LEFT);
   status = training_set_learning_rate(training, 0.1);
-  failures += unit_test_report("training_set_learning_rate()", status == TRAINING_NO_EPOCH_LEFT, "it is refused after the end");
+  failures += unit_test_report("training_set_learning_rate()", "it is refused after the end", status == TRAINING_NO_EPOCH_LEFT);
   status = training_finish_with_best(training);
-  failures += unit_test_report("training_finish_with_best()", status == TRAINING_NO_EPOCH_LEFT, "it is refused after the end");
-  failures += unit_test_report("an ended training", program.example_calls == call_count, "it calls no function of the program");
+  failures += unit_test_report("training_finish_with_best()", "it is refused after the end", status == TRAINING_NO_EPOCH_LEFT);
+  failures += unit_test_report("an ended training", "it calls no function of the program", program.example_calls == call_count);
   failures += unit_test_identical("an ended training keeps the best parameters", program.values, program.values_at_loss[0], PROGRAM_VALUES);
   training_destroy(&training);
   return failures;
@@ -178,10 +177,10 @@ static int check_after_the_end(void) {
 /**
  * Check that a training without a best epoch can't end with it, and goes on.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_end_without_best(void) {
+static size_t check_end_without_best(void) {
   static const double losses[PROGRAM_EPOCHS] = {NAN, 3.0, 4.0, 5.0, 6.0};
   struct test_program program;
   start_program(&program);
@@ -191,13 +190,13 @@ static int check_end_without_best(void) {
   struct training_settings settings = usual_settings();
   struct training *training = create_program_training(&program, &settings);
   enum training_status status = training_finish_with_best(training);
-  int failures = unit_test_report("training_finish_with_best()", status == TRAINING_NO_BEST_EPOCH, "it has nothing to give before the first epoch");
+  size_t failures = unit_test_report("training_finish_with_best()", "it has nothing to give before the first epoch", status == TRAINING_NO_BEST_EPOCH);
   failures += unit_test_identical("the parameters stay as they are before the first epoch", program.values, before, PROGRAM_VALUES);
   status = training_run_epoch(training, NULL);
   enum training_status finish_status = training_finish_with_best(training);
-  failures += unit_test_report("training_finish_with_best()", status == TRAINING_OK && finish_status == TRAINING_NO_BEST_EPOCH, "it has nothing to give when the only loss is NaN");
+  failures += unit_test_report("training_finish_with_best()", "it has nothing to give when the only loss is NaN", status == TRAINING_OK && finish_status == TRAINING_NO_BEST_EPOCH);
   status = training_run(training, NULL);
-  failures += unit_test_report("training_run()", status == TRAINING_OK && program.loss_calls == 5, "it goes on afterwards");
+  failures += unit_test_report("training_run()", "it goes on afterwards", status == TRAINING_OK && program.loss_calls == 5);
   training_destroy(&training);
   return failures;
 }
@@ -232,16 +231,16 @@ struct careless_case {
 /**
  * Check that a loop which looks at no status has an end, also when every epoch fails.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_careless_loop(void) {
+static size_t check_careless_loop(void) {
   static const struct careless_case cases[] = {
     {"each example fails", PROGRAM_MISTAKE_STOP, TRAINING_EXAMPLE_FAILED},
     {"each step fails", PROGRAM_MISTAKE_NAN_GRADIENT, TRAINING_STEP_FAILED},
     {"each example is left out", PROGRAM_MISTAKE_LEAVE_OUT, TRAINING_NO_EXAMPLE},
   };
-  int failures = 0;
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     struct test_program program;
     start_program(&program);
@@ -256,23 +255,23 @@ static int check_careless_loop(void) {
       status = training_run_epoch(training, NULL);
       epoch_count++;
     }
-    failures += unit_test_report("a loop that looks at no status ends with the patience when", epoch_count == settings.patience, cases[i].name);
-    failures += unit_test_report("no loss is calculated when", status == cases[i].expected && program.loss_calls == 0, cases[i].name);
+    failures += unit_test_report("a loop that looks at no status ends with the patience when", cases[i].name, epoch_count == settings.patience);
+    failures += unit_test_report("no loss is calculated when", cases[i].name, status == cases[i].expected && program.loss_calls == 0);
     status = training_run_epoch(training, NULL);
-    failures += unit_test_report("training_run_epoch() is refused when no epoch is left and", status == TRAINING_NO_EPOCH_LEFT, cases[i].name);
+    failures += unit_test_report("training_run_epoch() is refused when no epoch is left and", cases[i].name, status == TRAINING_NO_EPOCH_LEFT);
     training_destroy(&training);
   }
   return failures;
 }
 
 /** {@inheritdoc} */
-int run_epoch_unit_tests(void) {
-  int failures = 0;
+size_t run_epoch_unit_tests(void) {
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(loss_cases) / sizeof(loss_cases[0]); i++) {
     failures += check_losses(&loss_cases[i]);
   }
   failures += check_after_the_end();
   failures += check_end_without_best();
   failures += check_careless_loop();
-  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+  return failures;
 }

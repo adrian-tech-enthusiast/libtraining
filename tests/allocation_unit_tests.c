@@ -19,7 +19,6 @@
  */
 
 #include <stddef.h>
-#include <stdlib.h>
 #include <allocator_counter.h>
 #include <test.h>
 #include "../include/training.h"
@@ -73,10 +72,10 @@ static enum allocator_job_result run_short_training(void *context) {
 }
 
 /** {@inheritdoc} */
-int run_allocation_unit_tests(void) {
+size_t run_allocation_unit_tests(void) {
   struct allocator_counter *counter = allocator_counter_of_program();
   const struct allocator_counter_job counted_job = {.run = run_short_training, .request_count = REQUEST_COUNT};
   struct allocator_counter_result result = allocator_counter_fail_both_ways(counter, &counted_job);
-  int failures = unit_test_report("a training, an epoch and a snapshot", result.is_right, result.text);
-  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+  size_t failures = unit_test_report("a training, an epoch and a snapshot", result.text, result.is_right);
+  return failures;
 }

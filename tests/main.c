@@ -36,13 +36,13 @@
  */
 int main(void) {
   static const struct unit_test_group groups[] = {
-    {"how a training is made, and how it ends", run_setup_unit_tests},
-    {"one batch", run_batch_unit_tests},
-    {"the epochs, and the best one", run_epoch_unit_tests},
-    {"whole trainings, and what stops them", run_loop_unit_tests},
-    {"a training that goes on later", run_snapshot_unit_tests},
-    {"the sentence for each status", run_status_unit_tests},
-    {"missing memory", run_allocation_unit_tests},
+    {"how a training is made, and how it ends", run_setup_unit_tests, NULL},
+    {"one batch", run_batch_unit_tests, NULL},
+    {"the epochs, and the best one", run_epoch_unit_tests, NULL},
+    {"whole trainings, and what stops them", run_loop_unit_tests, NULL},
+    {"a training that goes on later", run_snapshot_unit_tests, NULL},
+    {"the sentence for each status", run_status_unit_tests, NULL},
+    {"missing memory", run_allocation_unit_tests, NULL},
   };
   return allocator_counter_run_groups(groups, sizeof(groups) / sizeof(groups[0]));
 }

@@ -21,12 +21,14 @@
 #ifndef SETUP_UNIT_TESTS_H
 #define SETUP_UNIT_TESTS_H
 
+#include <stddef.h>
+
 /**
  * Run the unit tests of how a training is made, and how it ends.
  *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ * @return size_t
+ *   The number of failed checks.
  */
-int run_setup_unit_tests(void);
+size_t run_setup_unit_tests(void);
 
 #endif // SETUP_UNIT_TESTS_H

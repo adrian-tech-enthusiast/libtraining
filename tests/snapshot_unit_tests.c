@@ -23,11 +23,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <parameter.h>
 #include <prng.h>
 #include <test.h>
+#include <test_arrays.h>
 #include "../include/training.h"
 #include "../include/training_steps.h"
 #include "snapshot_unit_tests.h"
@@ -73,10 +73,10 @@ static struct training* create_ordered_training(struct test_program *program, bo
  * @param bool keeps_order
  *   true when the examples keep their order.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_stop(const struct test_program *expected, const struct training_progress *expected_progress, size_t epoch_count, bool keeps_order) {
+static size_t check_stop(const struct test_program *expected, const struct training_progress *expected_progress, size_t epoch_count, bool keeps_order) {
   struct test_program first;
   start_program(&first);
   struct training *training = create_ordered_training(&first, keeps_order);
@@ -104,20 +104,20 @@ static int check_stop(const struct test_program *expected, const struct training
 
   char name[NAME_SIZE];
   (void)snprintf(name, sizeof(name), "a stop after %zu epochs, %s", epoch_count, keeps_order ? "in a fixed order" : "in a new order each time");
-  int failures = unit_test_report("the snapshot is taken and put back for", take_status == TRAINING_OK && restore_status == TRAINING_OK, name);
+  size_t failures = unit_test_report("the snapshot is taken and put back for", name, take_status == TRAINING_OK && restore_status == TRAINING_OK);
   bool is_same = (progress.epoch_count == expected_progress->epoch_count && progress.best_epoch == expected_progress->best_epoch && progress.best_loss == expected_progress->best_loss);
-  failures += unit_test_report("the epochs are those of a training without", status == TRAINING_OK && is_same, name);
+  failures += unit_test_report("the epochs are those of a training without", name, status == TRAINING_OK && is_same);
   return failures + unit_test_identical(name, second.values, expected->values, PROGRAM_VALUES);
 }
 
 /**
  * Check that a training goes on with the same bits, wherever it is stopped.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_stops(void) {
-  int failures = 0;
+static size_t check_stops(void) {
+  size_t failures = 0;
   for (size_t i = 0; i < 2; i++) {
     bool keeps_order = (i == 1);
     struct test_program expected;
@@ -126,7 +126,7 @@ static int check_stops(void) {
     enum training_status status = training_run(training, NULL);
     struct training_progress progress = training_measure_progress(training);
     training_destroy(&training);
-    failures += unit_test_report("training_run() without a stop", status == TRAINING_OK && progress.epoch_count > 4, keeps_order ? "in a fixed order" : "in a new order each time");
+    failures += unit_test_report("training_run() without a stop", keeps_order ? "in a fixed order" : "in a new order each time", status == TRAINING_OK && progress.epoch_count > 4);
     for (size_t j = 0; j <= progress.epoch_count; j++) {
       failures += check_stop(&expected, &progress, j, keeps_order);
     }
@@ -137,10 +137,10 @@ static int check_stops(void) {
 /**
  * Check what a snapshot says before the first epoch.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_first_snapshot(void) {
+static size_t check_first_snapshot(void) {
   struct test_program program;
   start_program(&program);
   struct training *training = create_ordered_training(&program, false);
@@ -150,7 +150,7 @@ static int check_first_snapshot(void) {
   training_destroy(&training);
   const struct training_progress *progress = &room.snapshot.progress;
   bool has_no_epoch = (progress->epoch_count == 0 && progress->best_epoch == SIZE_MAX && isnan(progress->best_loss));
-  int failures = unit_test_report("training_take_snapshot()", status == TRAINING_OK && has_no_epoch, "a new training has no best epoch");
+  size_t failures = unit_test_report("training_take_snapshot()", "a new training has no best epoch", status == TRAINING_OK && has_no_epoch);
   failures += unit_test_identical("the snapshot has the parameters, block after block", room.values[0], program.values, PROGRAM_VALUES);
   static const double zeros[PROGRAM_VALUES] = {0.0};
   failures += unit_test_identical("the best parameters are 0 before the first epoch", room.values[1], zeros, PROGRAM_VALUES);
@@ -158,16 +158,16 @@ static int check_first_snapshot(void) {
   for (size_t i = 0; i < PROGRAM_EXAMPLES; i++) {
     is_in_order = is_in_order && room.order[i] == i;
   }
-  return failures + unit_test_report("training_take_snapshot()", is_in_order, "a new training has the examples in their order");
+  return failures + unit_test_report("training_take_snapshot()", "a new training has the examples in their order", is_in_order);
 }
 
 /**
  * Check that a training which has ended goes back to a snapshot, and can have other settings then.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_new_beginning(void) {
+static size_t check_new_beginning(void) {
   struct test_program program;
   start_program(&program);
   struct training *training = create_ordered_training(&program, false);
@@ -180,11 +180,11 @@ static int check_new_beginning(void) {
   struct test_snapshot late_room;
   prepare_snapshot(&late_room);
   enum training_status late_status = training_take_snapshot(training, &late_room.snapshot);
-  int failures = unit_test_report("training_take_snapshot()", take_status == TRAINING_OK && late_status == TRAINING_NO_EPOCH_LEFT, "it is refused after the end");
+  size_t failures = unit_test_report("training_take_snapshot()", "it is refused after the end", take_status == TRAINING_OK && late_status == TRAINING_NO_EPOCH_LEFT);
   enum training_status restore_status = training_restore_snapshot(training, &room.snapshot);
   enum training_status second_status = training_run(training, NULL);
   training_destroy(&training);
-  failures += unit_test_report("training_restore_snapshot()", first_status == TRAINING_OK && restore_status == TRAINING_OK && second_status == TRAINING_OK, "it begins again after the end");
+  failures += unit_test_report("training_restore_snapshot()", "it begins again after the end", first_status == TRAINING_OK && restore_status == TRAINING_OK && second_status == TRAINING_OK);
 
   struct test_program expected;
   start_program(&expected);
@@ -458,10 +458,10 @@ struct mistake_case {
  * @param const struct mistake_case *row
  *   The mistake.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_refused_take(const struct mistake_case *row) {
+static size_t check_refused_take(const struct mistake_case *row) {
   struct test_program program;
   start_program(&program);
   struct training *training = create_ordered_training(&program, false);
@@ -469,17 +469,17 @@ static int check_refused_take(const struct mistake_case *row) {
   double before[PROGRAM_VALUES];
   memcpy(before, program.values, sizeof(before));
   struct test_snapshot room;
-  unit_test_mark_values(room.values, sizeof(room.values) / sizeof(double), sizeof(double));
-  unit_test_mark_values(room.order, PROGRAM_EXAMPLES, sizeof(size_t));
+  unit_test_mark_bytes(room.values, sizeof(room.values));
+  unit_test_mark_bytes(room.order, PROGRAM_EXAMPLES * sizeof(size_t));
   prepare_snapshot(&room);
   spoil_arrays(&room.snapshot, &program, row->mistake);
   enum training_status status = training_take_snapshot(training, &room.snapshot);
   training_destroy(&training);
-  size_t change_count = unit_test_count_changes(room.values, sizeof(room.values) / sizeof(double), sizeof(double));
-  change_count += unit_test_count_changes(room.order, PROGRAM_EXAMPLES, sizeof(size_t));
-  int failures = unit_test_report("training_take_snapshot() refuses, and writes nothing, for", status == row->expected && change_count == 0, row->name);
+  size_t value_changes = unit_test_count_changed_bytes(room.values, sizeof(room.values));
+  size_t order_changes = unit_test_count_changed_bytes(room.order, PROGRAM_EXAMPLES * sizeof(size_t));
+  size_t failures = unit_test_report("training_take_snapshot() refuses, and writes nothing, for", row->name, status == row->expected && value_changes == 0 && order_changes == 0);
   bool is_model_same = unit_test_are_same_numbers(before, program.values, PROGRAM_VALUES);
-  return failures + unit_test_report("training_take_snapshot() leaves the model as it is for", is_model_same, row->name);
+  return failures + unit_test_report("training_take_snapshot() leaves the model as it is for", row->name, is_model_same);
 }
 
 /**
@@ -491,10 +491,10 @@ static int check_refused_take(const struct mistake_case *row) {
  * @param const struct test_program *expected
  *   A program that was trained without a snapshot.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_refused_restore(const struct mistake_case *row, const struct test_program *expected) {
+static size_t check_refused_restore(const struct mistake_case *row, const struct test_program *expected) {
   struct test_program program;
   start_program(&program);
   struct training *training = create_ordered_training(&program, false);
@@ -508,18 +508,18 @@ static int check_refused_restore(const struct mistake_case *row, const struct te
   enum training_status status = training_restore_snapshot(training, &room.snapshot);
   enum training_status end_status = training_run(training, NULL);
   training_destroy(&training);
-  int failures = unit_test_report("training_restore_snapshot() refuses", take_status == TRAINING_OK && status == row->expected, row->name);
-  failures += unit_test_report("the training goes on after", end_status == TRAINING_OK && program.loss_calls == expected->loss_calls, row->name);
+  size_t failures = unit_test_report("training_restore_snapshot() refuses", row->name, take_status == TRAINING_OK && status == row->expected);
+  failures += unit_test_report("the training goes on after", row->name, end_status == TRAINING_OK && program.loss_calls == expected->loss_calls);
   return failures + unit_test_identical(row->name, program.values, expected->values, PROGRAM_VALUES);
 }
 
 /**
  * Check every mistake in the arrays and in the numbers of a snapshot.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_mistakes(void) {
+static size_t check_mistakes(void) {
   static const struct mistake_case array_cases[] = {
     {"no array for the parameters", MISTAKE_NO_PARAMETERS, TRAINING_BAD_ARGUMENT},
     {"no array for the best parameters", MISTAKE_NO_BEST_PARAMETERS, TRAINING_BAD_ARGUMENT},
@@ -553,7 +553,7 @@ static int check_mistakes(void) {
   start_program(&expected);
   struct training *training = create_ordered_training(&expected, false);
   (void)training_run(training, NULL); // The comparisons find it when it fails.
-  int failures = 0;
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(array_cases) / sizeof(array_cases[0]); i++) {
     failures += check_refused_take(&array_cases[i]);
     failures += check_refused_restore(&array_cases[i], &expected);
@@ -568,10 +568,10 @@ static int check_mistakes(void) {
 /**
  * Check that both functions refuse a call without a training, and one without a snapshot.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_missing_pointers(void) {
+static size_t check_missing_pointers(void) {
   struct test_program program;
   start_program(&program);
   struct training *training = create_ordered_training(&program, false);
@@ -579,19 +579,19 @@ static int check_missing_pointers(void) {
   prepare_snapshot(&room);
   enum training_status take_status = training_take_snapshot(NULL, &room.snapshot);
   enum training_status restore_status = training_restore_snapshot(NULL, &room.snapshot);
-  int failures = unit_test_report("a snapshot without a training", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT, "both functions refuse it");
+  size_t failures = unit_test_report("a snapshot without a training", "both functions refuse it", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT);
   take_status = training_take_snapshot(training, NULL);
   restore_status = training_restore_snapshot(training, NULL);
   training_destroy(&training);
-  return failures + unit_test_report("a training without a snapshot", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT, "both functions refuse it");
+  return failures + unit_test_report("a training without a snapshot", "both functions refuse it", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT);
 }
 
 /** {@inheritdoc} */
-int run_snapshot_unit_tests(void) {
-  int failures = check_stops();
+size_t run_snapshot_unit_tests(void) {
+  size_t failures = check_stops();
   failures += check_first_snapshot();
   failures += check_new_beginning();
   failures += check_mistakes();
   failures += check_missing_pointers();
-  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+  return failures;
 }

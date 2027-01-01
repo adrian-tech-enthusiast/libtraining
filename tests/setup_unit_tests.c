@@ -22,7 +22,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <parameter.h>
 #include <prng.h>
@@ -90,10 +89,10 @@ struct settings_case {
 /**
  * Check which settings training_check_settings() takes, and that training_create() agrees.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_settings(void) {
+static size_t check_settings(void) {
   static const struct settings_case cases[] = {
     {"the smallest settings", 1e-300, 1, 1, 1, 1e-8, TRAINING_OK},
     {"settings without limits", PARAMETER_NO_LIMIT, SIZE_MAX, TRAINING_NO_LIMIT, SIZE_MAX, 1e-8, TRAINING_OK},
@@ -105,7 +104,7 @@ static int check_settings(void) {
     {"no epoch", 1.0, 2, 3, 0, 1e-8, TRAINING_BAD_ARGUMENT},
     {"an optimizer that nobody set", 1.0, 2, 3, 4, 0.0, TRAINING_BAD_OPTIMIZER},
   };
-  int failures = 0;
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     struct training_settings settings = usual_settings();
     settings.gradient_limit = cases[i].gradient_limit;
@@ -114,18 +113,18 @@ static int check_settings(void) {
     settings.max_epochs = cases[i].max_epochs;
     settings.optimizer.epsilon = cases[i].epsilon;
     enum training_status status = training_check_settings(&settings);
-    failures += unit_test_report("training_check_settings() knows", status == cases[i].expected, cases[i].name);
+    failures += unit_test_report("training_check_settings() knows", cases[i].name, status == cases[i].expected);
     struct test_program program;
     start_program(&program);
     struct training_examples examples = program_examples(&program);
     struct training *training = NULL;
     status = training_create(program.blocks, PROGRAM_BLOCKS, &settings, &examples, &training);
     bool has_training = (training != NULL);
-    failures += unit_test_report("training_create() knows", status == cases[i].expected && has_training == (status == TRAINING_OK), cases[i].name);
+    failures += unit_test_report("training_create() knows", cases[i].name, status == cases[i].expected && has_training == (status == TRAINING_OK));
     training_destroy(&training);
   }
   enum training_status status = training_check_settings(NULL);
-  return failures + unit_test_report("training_check_settings() refuses", status == TRAINING_BAD_ARGUMENT, "no settings");
+  return failures + unit_test_report("training_check_settings() refuses", "no settings", status == TRAINING_BAD_ARGUMENT);
 }
 
 /**
@@ -142,17 +141,17 @@ static int check_settings(void) {
  * @param const char *name
  *   What is wrong, for the line of the check.
  *
- * @return int
+ * @return size_t
  *   0 when it does; otherwise 1.
  */
-static int check_refusal(const struct parameter_block *blocks, size_t block_count, const struct training_examples *examples, enum training_status expected, const char *name) {
+static size_t check_refusal(const struct parameter_block *blocks, size_t block_count, const struct training_examples *examples, enum training_status expected, const char *name) {
   struct test_program other_program;
   start_program(&other_program);
   struct training_settings settings = usual_settings();
   struct training *other = create_program_training(&other_program, &settings);
   struct training *training = other;
   enum training_status status = training_create(blocks, block_count, &settings, examples, &training);
-  int failures = unit_test_report("training_create() refuses", status == expected && training == NULL, name);
+  size_t failures = unit_test_report("training_create() refuses", name, status == expected && training == NULL);
   training_destroy(&other);
   return failures;
 }
@@ -160,15 +159,15 @@ static int check_refusal(const struct parameter_block *blocks, size_t block_coun
 /**
  * Check which examples training_create() takes.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_examples(void) {
+static size_t check_examples(void) {
   struct test_program program;
   start_program(&program);
   const struct training_examples complete = program_examples(&program);
   struct prng unstarted = {0};
-  int failures = check_refusal(program.blocks, PROGRAM_BLOCKS, NULL, TRAINING_BAD_ARGUMENT, "no examples at all");
+  size_t failures = check_refusal(program.blocks, PROGRAM_BLOCKS, NULL, TRAINING_BAD_ARGUMENT, "no examples at all");
   struct training_examples examples = complete;
   examples.count = 0;
   failures += check_refusal(program.blocks, PROGRAM_BLOCKS, &examples, TRAINING_BAD_ARGUMENT, "0 examples");
@@ -195,14 +194,14 @@ static int check_examples(void) {
 /**
  * Check which lists training_create() takes.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_lists(void) {
+static size_t check_lists(void) {
   struct test_program program;
   start_program(&program);
   const struct training_examples examples = program_examples(&program);
-  int failures = check_refusal(NULL, PROGRAM_BLOCKS, &examples, TRAINING_BAD_ARGUMENT, "no list");
+  size_t failures = check_refusal(NULL, PROGRAM_BLOCKS, &examples, TRAINING_BAD_ARGUMENT, "no list");
   failures += check_refusal(program.blocks, 0, &examples, TRAINING_BAD_LIST, "a list without blocks");
   program.blocks[2].values = program.blocks[0].values;
   failures += check_refusal(program.blocks, PROGRAM_BLOCKS, &examples, TRAINING_BAD_LIST, "two blocks with the same parameters");
@@ -218,17 +217,17 @@ static int check_lists(void) {
   start_program(&program);
   struct training_settings settings = usual_settings();
   enum training_status status = training_create(program.blocks, PROGRAM_BLOCKS, &settings, &examples, NULL);
-  return failures + unit_test_report("training_create() refuses", status == TRAINING_BAD_ARGUMENT, "no place for the training");
+  return failures + unit_test_report("training_create() refuses", "no place for the training", status == TRAINING_BAD_ARGUMENT);
 }
 
 /**
  * Check that a training has copies of everything that a program gives it, and that the program gets
  * its parameters back as they are.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_copies(void) {
+static size_t check_copies(void) {
   struct test_program programs[2];
   for (size_t i = 0; i < 2; i++) {
     start_program(&programs[i]);
@@ -244,31 +243,31 @@ static int check_copies(void) {
     enum training_status status = training_run(training, NULL);
     training_destroy(&training);
     if (status != TRAINING_OK) {
-      return unit_test_report("training_run()", 0, "it needs nothing that the program gave to training_create()");
+      return unit_test_report("training_run()", "it needs nothing that the program gave to training_create()", false);
     }
   }
-  int failures = unit_test_report("training_run()", programs[0].loss_calls == programs[1].loss_calls, "it has copies of the settings and the examples");
+  size_t failures = unit_test_report("training_run()", "it has copies of the settings and the examples", programs[0].loss_calls == programs[1].loss_calls);
   return failures + unit_test_identical("a training has a copy of the list", programs[0].values, programs[1].values, PROGRAM_VALUES);
 }
 
 /**
  * Check that training_destroy() sets the pointer to NULL, and keeps the parameters.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_end(void) {
+static size_t check_end(void) {
   struct test_program program;
   start_program(&program);
   struct training_settings settings = usual_settings();
   struct training *training = create_program_training(&program, &settings);
   enum training_status status = training_run_epoch(training, NULL);
   training_destroy(&training);
-  int failures = unit_test_report("training_destroy()", status == TRAINING_OK && training == NULL, "it sets the pointer of the program to NULL");
+  size_t failures = unit_test_report("training_destroy()", "it sets the pointer of the program to NULL", status == TRAINING_OK && training == NULL);
   failures += unit_test_identical("training_destroy() leaves the parameters as they are", program.values, program.values_at_loss[0], PROGRAM_VALUES);
   training_destroy(&training);
   training_destroy(NULL);
-  return failures + unit_test_report("training_destroy()", training == NULL, "it does nothing without a training");
+  return failures + unit_test_report("training_destroy()", "it does nothing without a training", training == NULL);
 }
 
 /**
@@ -322,69 +321,69 @@ struct run_case {
 /**
  * Check what each function says when there is no training.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_no_training(void) {
+static size_t check_no_training(void) {
   static const struct run_case runs[] = {{"training_run()", training_run}, {"training_run_epoch()", training_run_epoch}};
-  int failures = 0;
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
     struct training_error error = {0};
     enum training_status status = runs[i].run(NULL, &error);
     bool is_empty = is_error_empty(&error);
-    failures += unit_test_report(runs[i].name, status == TRAINING_BAD_ARGUMENT && is_empty, "it refuses to run without a training, with an empty error");
+    failures += unit_test_report(runs[i].name, "it refuses to run without a training, with an empty error", status == TRAINING_BAD_ARGUMENT && is_empty);
   }
   struct training_error error = {0};
   enum training_status status = training_run_batch(NULL, 0, 1, &error);
   bool is_empty = is_error_empty(&error);
-  failures += unit_test_report("training_run_batch()", status == TRAINING_BAD_ARGUMENT && is_empty, "it refuses to run without a training, with an empty error");
+  failures += unit_test_report("training_run_batch()", "it refuses to run without a training, with an empty error", status == TRAINING_BAD_ARGUMENT && is_empty);
   error = (struct training_error){0};
   status = training_average_batch(NULL, 0, 1, &error);
   is_empty = is_error_empty(&error);
-  failures += unit_test_report("training_average_batch()", status == TRAINING_BAD_ARGUMENT && is_empty, "it refuses to run without a training, with an empty error");
+  failures += unit_test_report("training_average_batch()", "it refuses to run without a training, with an empty error", status == TRAINING_BAD_ARGUMENT && is_empty);
   status = training_finish_with_best(NULL);
-  failures += unit_test_report("training_finish_with_best()", status == TRAINING_BAD_ARGUMENT, "it refuses to finish without a training");
+  failures += unit_test_report("training_finish_with_best()", "it refuses to finish without a training", status == TRAINING_BAD_ARGUMENT);
   status = training_set_learning_rate(NULL, 0.1);
-  failures += unit_test_report("training_set_learning_rate()", status == TRAINING_BAD_ARGUMENT, "it refuses to change a training that isn't there");
+  failures += unit_test_report("training_set_learning_rate()", "it refuses to change a training that isn't there", status == TRAINING_BAD_ARGUMENT);
   bool has_epoch_left = training_has_epoch_left(NULL);
-  failures += unit_test_report("training_has_epoch_left()", !has_epoch_left, "it says no without a training");
+  failures += unit_test_report("training_has_epoch_left()", "it says no without a training", !has_epoch_left);
   struct training_progress progress = training_measure_progress(NULL);
   bool has_no_epoch = (progress.epoch_count == 0 && progress.best_epoch == SIZE_MAX && isnan(progress.best_loss));
-  return failures + unit_test_report("training_measure_progress()", has_no_epoch, "it gives no epoch without a training");
+  return failures + unit_test_report("training_measure_progress()", "it gives no epoch without a training", has_no_epoch);
 }
 
 /**
  * Check what a new training says about itself.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_new_training(void) {
+static size_t check_new_training(void) {
   struct test_program program;
   start_program(&program);
   struct training_settings settings = usual_settings();
   struct training *training = create_program_training(&program, &settings);
   struct training_progress progress = training_measure_progress(training);
   bool has_no_epoch = (progress.epoch_count == 0 && progress.best_epoch == SIZE_MAX && isnan(progress.best_loss));
-  int failures = unit_test_report("training_measure_progress()", training != NULL && has_no_epoch, "a new training has no epoch, and no best one");
+  size_t failures = unit_test_report("training_measure_progress()", "a new training has no epoch, and no best one", training != NULL && has_no_epoch);
   bool has_epoch_left = training_has_epoch_left(training);
-  failures += unit_test_report("training_has_epoch_left()", has_epoch_left, "a new training has an epoch left");
-  failures += unit_test_report("training_create()", program.example_calls == 0 && program.loss_calls == 0, "it calls no function of the program");
+  failures += unit_test_report("training_has_epoch_left()", "a new training has an epoch left", has_epoch_left);
+  failures += unit_test_report("training_create()", "it calls no function of the program", program.example_calls == 0 && program.loss_calls == 0);
   struct prng unused = prng_start(7);
   bool is_untouched = (prng_next(&program.prng) == prng_next(&unused));
-  failures += unit_test_report("training_create()", is_untouched, "it draws nothing from the generator");
+  failures += unit_test_report("training_create()", "it draws nothing from the generator", is_untouched);
   training_destroy(&training);
   return failures;
 }
 
 /** {@inheritdoc} */
-int run_setup_unit_tests(void) {
-  int failures = check_settings();
+size_t run_setup_unit_tests(void) {
+  size_t failures = check_settings();
   failures += check_examples();
   failures += check_lists();
   failures += check_copies();
   failures += check_end();
   failures += check_no_training();
   failures += check_new_training();
-  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+  return failures;
 }

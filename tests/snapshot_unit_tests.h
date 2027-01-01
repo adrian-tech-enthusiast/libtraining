@@ -21,12 +21,14 @@
 #ifndef SNAPSHOT_UNIT_TESTS_H
 #define SNAPSHOT_UNIT_TESTS_H
 
+#include <stddef.h>
+
 /**
  * Run the unit tests of a training that is stopped, and goes on later.
  *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ * @return size_t
+ *   The number of failed checks.
  */
-int run_snapshot_unit_tests(void);
+size_t run_snapshot_unit_tests(void);
 
 #endif // SNAPSHOT_UNIT_TESTS_H

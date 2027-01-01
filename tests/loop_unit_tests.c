@@ -22,7 +22,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <allocator_counter.h>
 #include <parameter.h>
@@ -130,10 +129,10 @@ static enum training_status run_own_loop(struct training *training) {
  * @param bool has_own_loop
  *   true for the loop of a program; false for training_run().
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_whole_training(const struct whole_training_case *row, bool has_own_loop) {
+static size_t check_whole_training(const struct whole_training_case *row, bool has_own_loop) {
   const char *loop_name = has_own_loop ? "a loop of the program" : "training_run()";
   char name[WHOLE_TRAINING_NAME_SIZE];
   (void)snprintf(name, sizeof(name), "%s and %s", loop_name, row->name); // The size is right for each name in this file.
@@ -155,27 +154,27 @@ static int check_whole_training(const struct whole_training_case *row, bool has_
   struct training_progress progress = training_measure_progress(training);
   training_destroy(&training);
 
-  int failures = unit_test_report("the plain loops and the training come to their end with", is_plain_right && status == TRAINING_OK, name);
+  size_t failures = unit_test_report("the plain loops and the training come to their end with", name, is_plain_right && status == TRAINING_OK);
   bool has_same_progress = (progress.epoch_count == expected.epoch_count && progress.best_epoch == expected.best_epoch && progress.best_loss == expected.best_loss);
-  failures += unit_test_report("the epochs are the same with", has_same_progress, name);
+  failures += unit_test_report("the epochs are the same with", name, has_same_progress);
   bool has_same_examples = (program.example_calls == plain.example_calls && memcmp(program.examples, plain.examples, sizeof(plain.examples)) == 0);
-  failures += unit_test_report("the examples come in the same order with", has_same_examples, name);
+  failures += unit_test_report("the examples come in the same order with", name, has_same_examples);
   failures += unit_test_identical(name, program.values, plain.values, PROGRAM_VALUES);
-  failures += unit_test_report("every gradient is 0 before an example with", program.unready_calls == 0, name);
-  failures += unit_test_report("no memory is asked for after the start with", has_no_request, name);
+  failures += unit_test_report("every gradient is 0 before an example with", name, program.unready_calls == 0);
+  failures += unit_test_report("no memory is asked for after the start with", name, has_no_request);
 
   // Otherwise this comparison wouldn't notice a training that keeps the first or the last epoch.
   bool has_other_epochs = (expected.best_epoch > 0 && expected.best_epoch + 1 < expected.epoch_count);
-  return failures + unit_test_report("the best epoch is neither the first nor the last with", has_other_epochs, name);
+  return failures + unit_test_report("the best epoch is neither the first nor the last with", name, has_other_epochs);
 }
 
 /**
  * Check whole trainings against the plain loops.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_whole_trainings(void) {
+static size_t check_whole_trainings(void) {
   static const struct whole_training_case cases[] = {
     {"batches of 2, and a smaller last one", 0.1, 2, PARAMETER_NO_LIMIT, false},
     {"batches of 1", 0.1, 1, PARAMETER_NO_LIMIT, false},
@@ -184,7 +183,7 @@ static int check_whole_trainings(void) {
     {"examples that keep their order", 0.1, 2, PARAMETER_NO_LIMIT, true},
     {"a limit for the gradient", 0.1, 2, 2.5, false},
   };
-  int failures = 0;
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     failures += check_whole_training(&cases[i], false);
     failures += check_whole_training(&cases[i], true);
@@ -195,10 +194,10 @@ static int check_whole_trainings(void) {
 /**
  * Check that each epoch has every example once, and that the order changes.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_order(void) {
+static size_t check_order(void) {
   struct test_program program;
   start_program(&program);
   struct training_settings settings = usual_settings();
@@ -218,8 +217,8 @@ static int check_order(void) {
     bool is_changed = (i > 0 && memcmp(order, order - PROGRAM_EXAMPLES, PROGRAM_EXAMPLES * sizeof(*order)) != 0);
     changed_count += is_changed ? 1 : 0;
   }
-  int failures = unit_test_report("training_run()", epoch_count > 3 && wrong_count == 0, "each epoch has every example once");
-  return failures + unit_test_report("training_run()", changed_count > 1, "the order changes from epoch to epoch");
+  size_t failures = unit_test_report("training_run()", "each epoch has every example once", epoch_count > 3 && wrong_count == 0);
+  return failures + unit_test_report("training_run()", "the order changes from epoch to epoch", changed_count > 1);
 }
 
 /**
@@ -266,16 +265,16 @@ struct stop_case {
 /**
  * Check what stops a training, where it says that it stopped, and that it can go on.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_stops(void) {
+static size_t check_stops(void) {
   static const struct stop_case cases[] = {
     {"an example that fails", PROGRAM_MISTAKE_STOP, TRAINING_EXAMPLE_FAILED, true, false},
     {"an example without a loss", PROGRAM_MISTAKE_NO_COUNT, TRAINING_EXAMPLE_FAILED, true, false},
     {"a gradient that is NaN", PROGRAM_MISTAKE_NAN_GRADIENT, TRAINING_STEP_FAILED, false, true},
   };
-  int failures = 0;
+  size_t failures = 0;
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     struct test_program program;
     start_program(&program);
@@ -287,14 +286,14 @@ static int check_stops(void) {
     struct training_error error = {0};
     enum training_status status = training_run(training, &error);
     size_t expected_example = cases[i].has_example ? program.examples[PROGRAM_EXAMPLES + 2] : SIZE_MAX;
-    failures += unit_test_report("training_run() stops in the second epoch for", status == cases[i].expected && error.epoch == 1, cases[i].name);
+    failures += unit_test_report("training_run() stops in the second epoch for", cases[i].name, status == cases[i].expected && error.epoch == 1);
     bool has_value = (error.step.block != SIZE_MAX);
-    failures += unit_test_report("the error says where it was for", error.example == expected_example && has_value == cases[i].has_value, cases[i].name);
+    failures += unit_test_report("the error says where it was for", cases[i].name, error.example == expected_example && has_value == cases[i].has_value);
     struct training_progress progress = training_measure_progress(training);
-    failures += unit_test_report("the epoch counts, and has no loss for", progress.epoch_count == 2 && program.loss_calls == 1, cases[i].name);
+    failures += unit_test_report("the epoch counts, and has no loss for", cases[i].name, progress.epoch_count == 2 && program.loss_calls == 1);
     status = training_run(training, &error);
     progress = training_measure_progress(training);
-    failures += unit_test_report("training_run() goes on with the next epoch after", status == TRAINING_OK && progress.best_epoch > 1, cases[i].name);
+    failures += unit_test_report("training_run() goes on with the next epoch after", cases[i].name, status == TRAINING_OK && progress.best_epoch > 1);
     training_destroy(&training);
 
     start_program(&program);
@@ -305,7 +304,7 @@ static int check_stops(void) {
     (void)training_run(training, NULL); // It stops, as above.
     status = training_finish_with_best(training);
     bool is_first_epoch = unit_test_are_same_numbers(program.values, program.values_at_loss[0], PROGRAM_VALUES);
-    failures += unit_test_report("training_finish_with_best() gives the first epoch back after", status == TRAINING_OK && is_first_epoch, cases[i].name);
+    failures += unit_test_report("training_finish_with_best() gives the first epoch back after", cases[i].name, status == TRAINING_OK && is_first_epoch);
     training_destroy(&training);
   }
   return failures;
@@ -314,10 +313,10 @@ static int check_stops(void) {
 /**
  * Check that a batch without an example is no failure while another batch has one.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_examples_left_out(void) {
+static size_t check_examples_left_out(void) {
   struct test_program program;
   start_program(&program);
   program.mistake = PROGRAM_MISTAKE_LEAVE_OUT;
@@ -331,16 +330,16 @@ static int check_examples_left_out(void) {
   enum training_status status = training_run(training, NULL);
   bool has_moved = !unit_test_are_same_numbers(before, program.values, PROGRAM_VALUES);
   training_destroy(&training);
-  return unit_test_report("training_run()", status == TRAINING_OK && has_moved, "an epoch with one example of its last batch is an epoch");
+  return unit_test_report("training_run()", "an epoch with one example of its last batch is an epoch", status == TRAINING_OK && has_moved);
 }
 
 /**
  * Check a generator that the program overwrites during the training.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_lost_generator(void) {
+static size_t check_lost_generator(void) {
   struct test_program program;
   start_program(&program);
   program.mistake = PROGRAM_MISTAKE_NO_GENERATOR;
@@ -351,7 +350,7 @@ static int check_lost_generator(void) {
   struct training_error error = {0};
   enum training_status status = training_run(training, &error);
   training_destroy(&training);
-  return unit_test_report("training_run()", status == TRAINING_BAD_ARGUMENT && error.epoch == 1 && program.example_calls == PROGRAM_EXAMPLES, "it stops when its generator isn't started any more");
+  return unit_test_report("training_run()", "it stops when its generator isn't started any more", status == TRAINING_BAD_ARGUMENT && error.epoch == 1 && program.example_calls == PROGRAM_EXAMPLES);
 }
 
 /**
@@ -453,10 +452,10 @@ static double compute_busy_loss(void *context) {
 /**
  * Check that the functions of a program can't change the training that called them.
  *
- * @return int
+ * @return size_t
  *   The number of failed checks.
  */
-static int check_calls_from_inside(void) {
+static size_t check_calls_from_inside(void) {
   struct training_settings settings = usual_settings();
   struct test_program quiet;
   start_program(&quiet);
@@ -469,23 +468,23 @@ static int check_calls_from_inside(void) {
   const struct training_examples examples = {.count = PROGRAM_EXAMPLES, .run_example = run_busy_example, .compute_loss = compute_busy_loss, .context = &busy, .prng = &busy.program.prng};
   (void)training_create(busy.program.blocks, PROGRAM_BLOCKS, &settings, &examples, &busy.training); // A refusal leaves NULL, which the next call refuses.
   enum training_status batch_status = training_average_batch(busy.training, 0, 2, NULL);
-  int failures = unit_test_report("a function of the program in a single batch", batch_status == TRAINING_OK && busy.wrong_count == 0, "every call that would change the training is refused");
+  size_t failures = unit_test_report("a function of the program in a single batch", "every call that would change the training is refused", batch_status == TRAINING_OK && busy.wrong_count == 0);
   start_program(&busy.program);
   enum training_status status = training_run(busy.training, NULL);
   training_destroy(&busy.training);
-  failures += unit_test_report("a function of the program", status == TRAINING_OK && busy.wrong_count == 0, "every call that would change the training is refused");
-  failures += unit_test_report("training_measure_progress()", busy.epoch_count + 1 == busy.program.loss_calls, "it answers while the training is at work");
-  failures += unit_test_report("training_run()", quiet_status == TRAINING_OK, "it runs without such calls too");
+  failures += unit_test_report("a function of the program", "every call that would change the training is refused", status == TRAINING_OK && busy.wrong_count == 0);
+  failures += unit_test_report("training_measure_progress()", "it answers while the training is at work", busy.epoch_count + 1 == busy.program.loss_calls);
+  failures += unit_test_report("training_run()", "it runs without such calls too", quiet_status == TRAINING_OK);
   return failures + unit_test_identical("calls from inside change nothing", busy.program.values, quiet.values, PROGRAM_VALUES);
 }
 
 /** {@inheritdoc} */
-int run_loop_unit_tests(void) {
-  int failures = check_whole_trainings();
+size_t run_loop_unit_tests(void) {
+  size_t failures = check_whole_trainings();
   failures += check_order();
   failures += check_stops();
   failures += check_examples_left_out();
   failures += check_lost_generator();
   failures += check_calls_from_inside();
-  return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+  return failures;
 }
