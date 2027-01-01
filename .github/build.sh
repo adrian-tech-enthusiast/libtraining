@@ -17,18 +17,19 @@
 # @brief Builds this library and runs its tests, or one of its other checks.
 #
 # The build, the checks and the release are shared by the C libraries and live
-# in c-library-ci. This script fetches them at the commit below, once, and
-# hands over to them. .github/library.conf holds what is particular to this
-# library, and .github/deps.txt, if there is one, the libraries it needs.
+# in c-library-ci. This script fetches them once, at the commit that the
+# workflow with the checks names, and hands over to them. .github/library.conf
+# holds what is particular to this library, and .github/deps.txt, if there is
+# one, the libraries it needs.
 #
 # @usage
-#   .github/build.sh              # the library and its tests, into bin/
-#   .github/build.sh sanitizers   # or thread-sanitizer, valgrind, analyzer, linters or coverage
+#   .github/build.sh               # the library and its tests, into bin/
+#   .github/build.sh sanitizers    # or thread-sanitizer, valgrind, analyzer, linters or coverage
+#   .github/build.sh run <script>  # a script of this library, with the settings of the checks
 #
 # Environment:
 #   C_LIBRARY_CI_PATH  a local copy of c-library-ci to use instead
 
-COMMIT='2af4217b54384902b76266a7d528081218ef2aa5';   # c-library-ci v2.0.0; the two workflows name the same one.
 REPOSITORY='https://github.com/adrian-tech-enthusiast/c-library-ci.git';
 FETCH_PAUSES=(5 20 60);   # The seconds before each further try: GitHub can refuse many jobs that start together.
 
@@ -36,6 +37,13 @@ FETCH_PAUSES=(5 20 60);   # The seconds before each further try: GitHub can refu
 script_path=$(readlink -f "$0");
 github_path=$(dirname "$script_path");
 PROJECT_PATH=$(dirname "$github_path");
+
+# Read which commit of c-library-ci the checks on GitHub run with.
+COMMIT=$(sed -nE 's|^ *uses: [^ ]*/c-library-ci/\.github/workflows/checks\.yml@([0-9a-f]{40}).*|\1|p' "$github_path"/workflows/*.yml | head -n 1);
+if [ -z "$COMMIT" ]; then
+  echo "Error: no workflow in .github/workflows calls checks.yml of c-library-ci at a commit." >&2;
+  exit 1;
+fi;
 
 # Fetch the shared scripts, unless an earlier run did.
 shared_path=${C_LIBRARY_CI_PATH:-$PROJECT_PATH/build/c-library-ci/$COMMIT};
