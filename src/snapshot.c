@@ -68,7 +68,7 @@ static void list_arrays(const struct training_snapshot *snapshot, struct allocat
   arrays_out[1] = allocator_written_doubles(snapshot->best_parameters, count);
   arrays_out[2] = allocator_written_doubles(snapshot->optimizer.first_moments, count);
   arrays_out[3] = allocator_written_doubles(snapshot->optimizer.second_moments, count);
-  arrays_out[4] = (struct allocator_block){.start = snapshot->order, .size = snapshot->example_count * sizeof(*snapshot->order), .is_written = true};
+  arrays_out[4] = allocator_written_items(snapshot->order, snapshot->example_count, sizeof(*snapshot->order));
 }
 
 /**
