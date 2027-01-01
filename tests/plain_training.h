@@ -14,20 +14,32 @@
 */
 
 /**
- * @file training_step_unit_tests.h
- * @brief The tests of the gradients and the step, for the test program.
+ * @file plain_training.h
+ * @brief A whole training as a program would write it without this library.
  */
 
-#ifndef TRAINING_STEP_UNIT_TESTS_H
-#define TRAINING_STEP_UNIT_TESTS_H
+#ifndef PLAIN_TRAINING_H
+#define PLAIN_TRAINING_H
+
+#include <stdbool.h>
+#include "../include/training.h"
+#include "test_program.h"
 
 /**
- * Run the tests of a running training: the gradients, the step and its results, and
- * the gradient of the last step.
+ * Train the model of a program with plain loops, and give it the best parameters back.
  *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ * @param struct test_program *program
+ *   The program, without a mistake.
+ * @param const struct training_settings *settings
+ *   The settings.
+ * @param bool keeps_order
+ *   true when the examples come in the order 0, 1, 2 and so on.
+ * @param struct training_progress *progress_out
+ *   Receives the epochs and the best one.
+ *
+ * @return bool
+ *   true when each step was taken; otherwise false.
  */
-int run_training_step_unit_tests(void);
+bool train_plainly(struct test_program *program, const struct training_settings *settings, bool keeps_order, struct training_progress *progress_out);
 
-#endif // TRAINING_STEP_UNIT_TESTS_H
+#endif // PLAIN_TRAINING_H

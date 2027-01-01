@@ -4,90 +4,59 @@
 |---|---|
 | ![C11](.github/language.svg) | [![coverage](.github/coverage.svg)](https://github.com/adrian-tech-enthusiast/libtraining/actions/workflows/unit-tests.yml) |
 
-A C library that trains a model group by group with [Loshchilov and Hutter
-(2019)](https://arxiv.org/abs/1711.05101): it sums the gradients of a batch, divides them, and takes
-one AdamW step on each group. It also keeps the parameters of the best epoch on held-out examples
-and stops when no epoch has improved for a while, as in algorithm 7.1 of [Goodfellow, Bengio and
-Courville (2016)](https://www.deeplearningbook.org/contents/regularization.html), section 7.8. A
-group is a flat array of parameters that stands on its own, such as the weights of a layer or its
-bias. The caller owns the model, the data, the loss and its gradients, the order of the examples and
-the size of a batch; the library knows numbers only. It runs the loop over the epochs and their
-batches with the caller's functions, or the caller writes the loop. Nothing is allocated between
-`training_start()` and `training_destroy()`, and the same input gives the same parameters bit for
-bit.
+A C library that trains a model. Your program has the model, the examples and the loss. The library
+has the rest of a training: the order of the examples, the batches with their mean gradient, a step
+of AdamW after each one ([Loshchilov and Hutter, 2019](https://arxiv.org/abs/1711.05101)), the count
+of the epochs, and a copy of the best parameters. It stops when the epochs get no better, as in
+algorithm 7.1 of [Goodfellow, Bengio and Courville
+(2016)](https://www.deeplearningbook.org/contents/regularization.html), section 7.8. The same start
+gives the same parameters, bit for bit.
 
 ## Features
 
-- **The whole training in one call:** `training_run()` shuffles the examples
-  before each epoch, takes them in batches with a smaller last one, steps after
-  each batch, asks for the held-out loss after each epoch, and brings the best
-  parameters back. Your program gives it a function that adds one example and one
-  that computes the loss. When something fails, it says what it was.
-- **Or your own loop:** the functions that `training_run()` calls are all here, and a
-  loop written with them gives the same parameters bit for bit.
-- **Groups that don't touch each other:** each group has its own gradient sum,
-  its own buffer for the gradient of one example, and its own AdamW state.
-- **A wrong call is refused, with its reason:** two groups that share a
-  parameter, a step while a group has fewer gradients than another one, a
-  gradient that is added twice or never, an epoch in the middle of a batch, a
-  step after the finish, and more. The return value says that the call was
-  refused, and the reason goes to liblogger, which stays silent until your
-  program asks for messages.
-- **A step is whole, or it doesn't happen:** when a gradient isn't a number, or is
-  too large for a step, no group moves. Such a failed step ends the training:
-  `training_goes_on()` says no from then on, and `training_has_failed()` says why.
-  So your loop ends, and `training_finish_with_best()` still brings the best
-  parameters back.
-- **Your loop always ends:** an epoch that is refused in the middle of a batch
-  counts as one that isn't better. So a mistake that repeats in each epoch uses
-  up the patience, also when your program looks at no return value.
-- **Repeatable:** groups step in the order they were added and examples are
-  summed in the order they come, so two runs over the same input give the
-  same bits. The library draws no random number: a shuffle is your program's
-  function.
-- **Early stopping:** `training_add_epoch()` counts each epoch with its
-  loss on held-out examples and keeps a copy of the parameters when the
-  loss is the best so far, `training_goes_on()` stops after `patience`
-  epochs without a better loss or after `max_epochs` epochs, and
-  `training_finish_with_best()` then gives the model the best parameters back.
-- **A gradient that can be checked:** `training_last_step_gradient()` gives the
-  gradient that the last step took, the divided sum of its batch, so a
-  program can compare it with finite differences of its loss.
-- **Flat arrays:** the parameters stay the caller's, and the library only
-  writes into them in `training_step()` and in `training_finish_with_best()`.
+- **Three functions are enough:** `training_create()`, `training_run()` and `training_destroy()`.
+  Your program gives them a function that does the forward and the backward pass of one example, and
+  one that calculates the loss.
+- **The model fills its list once:** the training gets the parameters and their gradients as the
+  list of [libparameter](https://github.com/adrian-tech-enthusiast/libparameter). A backward pass
+  writes its gradient into the model, and the training adds it up. Every number of the gradient is
+  0 before an example, so a part of the model that it doesn't touch needs no work.
+- **The library shuffles:** with the generator of your program, before each epoch. A program that
+  wants no shuffle says `keeps_order`, so nobody forgets it.
+- **Early stopping:** the training keeps a copy of the parameters with the best loss, stops after
+  `patience` epochs without a better one, and gives the model the best parameters back.
+- **It says what went wrong, and where:** each answer is a status with a sentence, and
+  `struct training_error` has the epoch, the example, or the value that the optimizer refused. A
+  training in which no epoch had a loss says that too.
+- **A failed step moves nothing:** a program can lower the learning rate and run the training again.
+- **Your own loop, when you need one:** [`training_steps.h`](include/training_steps.h) has single
+  epochs and batches. A loop that asks `training_has_epoch_left()` always ends, also when it looks
+  at no status.
+- **A training can stop and go on:** a snapshot has the parameters, the best ones, the optimizer,
+  the order and the generator. The next epochs are the same, bit for bit.
+- **A gradient that can be checked:** `training_average_batch()` gives the mean gradient of a batch
+  without a step, so a program can compare it with differences of its loss.
+- **No memory after the start:** `training_create()` asks for all of it.
 
 ## Standards and papers
 
 | Source | What the library takes from it | Where |
 |---|---|---|
-| Ilya Loshchilov and Frank Hutter, [Decoupled Weight Decay Regularization](https://arxiv.org/abs/1711.05101) (ICLR, 2019), algorithm 2 | the step, with the weight decay apart from the gradient, and the three constants | `training_step()` |
-| Diederik P. Kingma and Jimmy Ba, [Adam: A Method for Stochastic Optimization](https://arxiv.org/abs/1412.6980) (ICLR, 2015), algorithm 1 | the two averages, and their bias correction | `training_step()` |
-| Ian Goodfellow, Yoshua Bengio and Aaron Courville, [Deep Learning](https://www.deeplearningbook.org/contents/regularization.html) (MIT Press, 2016), section 7.8, algorithm 7.1 | the strict improvement test, the patience count, the best-parameters copy and its restore at the end | `training_add_epoch()`, `training_goes_on()`, `training_finish_with_best()` |
+| Ilya Loshchilov and Frank Hutter, [Decoupled Weight Decay Regularization](https://arxiv.org/abs/1711.05101) (ICLR, 2019), algorithm 2 | the step, with the weight decay apart from the gradient, and four of the five settings to begin with | each step |
+| Diederik P. Kingma and Jimmy Ba, [Adam: A Method for Stochastic Optimization](https://arxiv.org/abs/1412.6980) (ICLR, 2015), algorithm 1 | the two averages, and their bias correction | each step |
+| Ian Goodfellow, Yoshua Bengio and Aaron Courville, [Deep Learning](https://www.deeplearningbook.org/contents/regularization.html) (MIT Press, 2016), section 7.8, algorithm 7.1 | the strict improvement test, the patience count, the best-parameters copy and its restore at the end | `training_run()`, `training_has_epoch_left()`, `training_finish_with_best()` |
 
 What is different:
 
-- **The weight decay is per group:** `training_add_group()` chooses for each
-  group whether it takes the settings' weight decay or steps with 0, because a
-  bias is not decayed the way weights are.
-- **The divisor is a `double`:** `training_step()` divides each sum by the
-  divisor the caller passes, so a batch size, a weighted mean or any other
-  positive finite divisor all work.
-- **The sums are the library's:** the caller writes one example's gradient
-  into the buffer `training_begin_gradient()` gives, which is 0 everywhere, and
-  `training_add_gradient()` adds it. The library knows which gradients were
-  added, so it refuses one that is added twice.
-- **A maximum number of epochs:** the book stops only on patience; the
-  settings add `max_epochs`, which ends the training first when it is
-  reached sooner.
-- **No best parameters before the first epoch:** the book starts from the
-  initial parameters; here only an epoch counts, and a finish with no best
-  epoch is refused and leaves the parameters as they are.
-- **The restore is a separate call:** the book returns the best parameters
-  when its loop ends; here the loop ends on `training_goes_on()`, and
-  `training_finish_with_best()` then copies them back.
-- **Epochs, not steps:** the book evaluates every `n` steps; here
-  `training_add_epoch()` comes once per epoch, after the epoch's batches, so
-  one epoch is the unit.
+- **The weight decay is for some blocks:** the list of the model says for each one whether it takes
+  it, because a bias isn't decayed the way weights are.
+- **A largest number of epochs:** the book stops only on patience. The settings add `max_epochs`.
+- **No best parameters before the first epoch:** the book begins with the parameters of the start.
+  Here only an epoch counts.
+- **Epochs, not steps:** the book calculates the loss after every `n` steps. Here it comes after
+  each epoch.
+- **A limit for the gradient:** neither paper has one. It is a setting, and `PARAMETER_NO_LIMIT`
+  leaves each gradient as it is.
 
 ## Requirements
 
@@ -95,33 +64,36 @@ You need a C compiler, such as `gcc` or `clang`. These libraries come first:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [3.3.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v3.3.0) or later | gives the memory, and lets your program replace where it comes from |
-| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [3.2.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v3.2.0) or later | takes one AdamW step on each group |
-| [liblogger](https://github.com/adrian-tech-enthusiast/liblogger#installation) | [2.2.0](https://github.com/adrian-tech-enthusiast/liblogger/releases/tag/v2.2.0) or later | logs why a call was refused, through the message interface |
+| [liballocator](https://github.com/adrian-tech-enthusiast/liballocator#installation) | [4.0.0](https://github.com/adrian-tech-enthusiast/liballocator/releases/tag/v4.0.0) or later | gives the memory, lets your program replace where it comes from, and tells whether two arrays share memory |
+| [libparameter](https://github.com/adrian-tech-enthusiast/libparameter#installation) | [1.0.0](https://github.com/adrian-tech-enthusiast/libparameter/releases/tag/v1.0.0) or later | has the type of the list of parameters, and limits the gradient |
+| [libprng](https://github.com/adrian-tech-enthusiast/libprng#installation) | [4.0.0](https://github.com/adrian-tech-enthusiast/libprng/releases/tag/v4.0.0) or later | shuffles the examples |
+| [libadamw](https://github.com/adrian-tech-enthusiast/libadamw#installation) | [4.0.0](https://github.com/adrian-tech-enthusiast/libadamw/releases/tag/v4.0.0) or later | takes the steps |
 
 The build also needs this one, which is only a header. `.github/build.sh` fetches it. A program that
 uses libtraining doesn't need it:
 
 | Library | Version | What it does here |
 |---|---|---|
-| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [1.9.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v1.9.0) or later | answers small questions about numbers |
+| [libnum](https://github.com/adrian-tech-enthusiast/libnum#installation) | [2.0.0](https://github.com/adrian-tech-enthusiast/libnum/releases/tag/v2.0.0) or later | copies and adds numbers, and answers small questions about them |
 
-Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest) and
-[libprng](https://github.com/adrian-tech-enthusiast/libprng), and `.github/build.sh` fetches them.
+Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest), and
+`.github/build.sh` fetches it.
 
 ## Installation
 
 The newest version is on the
 [releases page](https://github.com/adrian-tech-enthusiast/libtraining/releases).
-Install the three libraries above first. These commands then install
-version 2.3.0:
+Install the four libraries above first. These commands then install version 3.0.0:
 
-1. Download the library and its header:
+1. Download the library and its three headers:
 
    ```bash
-   VERSION=v2.3.0
-   sudo curl -fL https://raw.githubusercontent.com/adrian-tech-enthusiast/libtraining/$VERSION/include/training.h -o /usr/local/include/training.h
-   sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so -o /usr/local/lib/libtraining.so
+   VERSION=v3.0.0
+   sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so.3 -o /usr/local/lib/libtraining.so.3
+   sudo ln -sf libtraining.so.3 /usr/local/lib/libtraining.so
+   for header in training training_steps training_status_codes; do
+     sudo curl -fL https://raw.githubusercontent.com/adrian-tech-enthusiast/libtraining/$VERSION/include/$header.h -o /usr/local/include/$header.h
+   done
    ```
 
 2. Tell the system where the library is. The second command prints the path
@@ -132,41 +104,45 @@ version 2.3.0:
    ldconfig -p | grep libtraining.so
    ```
 
-To put the library into your program instead, download `libtraining.a` from the
-same release, and link it as shown under [Compiling](#compiling). To build the
-library yourself, clone the repository, run `.github/build.sh`, and then
-`sudo .github/build.sh install`, which writes to `/usr/local`, or to the
-folder in `PREFIX`.
+To put the library into your program instead, download `libtraining.a` from the same release, and
+those of the four libraries that it needs, and link them in this order:
+
+```bash
+gcc -o my_program my_program.c libtraining.a libadamw.a libparameter.a libprng.a liballocator.a -lm
+```
+
+To build the library yourself, clone the repository, run `.github/build.sh`, and then
+`sudo .github/build.sh install`, which writes to `/usr/local`, or to the folder in `PREFIX`. With a
+folder of your own, the compiler, the linker and the program that starts have to know it:
+
+```bash
+gcc -o my_program my_program.c -I"$PREFIX/include" -L"$PREFIX/lib" -Wl,-rpath,"$PREFIX/lib" -ltraining -ladamw -lparameter -lprng -lallocator -lm
+```
 
 ## Usage
 
 ### Example
 
-It finds the straight line `y = 2x + 1` from four examples. The weight and the
-bias are two groups, because only the weight takes the weight decay. The loss is
-half the squared error, so the gradient of one example is the error times `x` for
-the weight, and the error for the bias.
+It finds the straight line `y = 2x + 1` from four examples. The weight and the bias are two blocks,
+because only the weight takes the weight decay. The loss is half the squared error, so the gradient
+of one example is the error times `x` for the weight, and the error for the bias.
 
-Each epoch is one batch with all four examples, so their order doesn't matter, and
-the loop has no shuffle. The loss on four other examples says which epoch is the
-best. It swings for many epochs before it settles, so the training waits for 20
-epochs without a better loss before it stops.
+Each epoch is one batch with all four examples, so their order doesn't matter, and the program keeps
+it. The loss on four other examples says which epoch is the best. It swings for many epochs before
+it settles, so the training waits for 20 epochs without a better loss before it stops.
 
 ```c
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <training.h>
 
-// The line that the training looks for.
+// The line that the training looks for, and the gradient of an example.
 struct line {
   double weight;
   double bias;
-};
-
-// What the two functions of the loop get.
-struct fit {
-  struct training *training;
-  struct line line;
+  double d_weight;
+  double d_bias;
 };
 
 // Points of y = 2x + 1: four to learn from, and four others to measure the loss.
@@ -179,78 +155,64 @@ static double line_error(const struct line *line, double x, double y) {
   return line->weight * x + line->bias - y;
 }
 
-// Add one example's gradient to a group with one parameter.
-static int add_gradient(struct training *training, int group_index, double value) {
-  double *gradient = training_begin_gradient(training, group_index);
-  if (gradient == NULL) {
-    return 1;
-  }
-  gradient[0] = value;
-  return training_add_gradient(training, group_index);
+// The forward and the backward pass of one example.
+static enum training_answer run_example(size_t example, size_t *loss_count_out, void *context) {
+  struct line *line = context;
+  double error = line_error(line, xs[example], ys[example]);
+  line->d_weight = error * xs[example];
+  line->d_bias = error;
+  *loss_count_out = 1;
+  return TRAINING_ANSWER_ADD;
 }
 
-static int add_example(void *context, size_t example, double *divisor_out) {
-  const struct fit *fit = context;
-  double error = line_error(&fit->line, xs[example], ys[example]);
-  int status = add_gradient(fit->training, 0, error * xs[example]);
-  status += add_gradient(fit->training, 1, error);
-  *divisor_out = 1.0; // The step takes the mean over the examples.
-  return status;
-}
-
-static int compute_loss(void *context, int epoch, double *loss_out) {
-  (void)epoch;
-  const struct fit *fit = context;
+static double compute_loss(void *context) {
+  const struct line *line = context;
   double sum = 0.0;
   for (int i = 0; i < 4; i++) {
-    double error = line_error(&fit->line, held_out_xs[i], held_out_ys[i]);
+    double error = line_error(line, held_out_xs[i], held_out_ys[i]);
     sum = sum + 0.5 * error * error;
   }
-  *loss_out = sum / 4.0;
-  return 0;
-}
-
-static int train(struct fit *fit) {
-  int status = training_add_group(fit->training, &fit->line.weight, 1, 1);
-  status += training_add_group(fit->training, &fit->line.bias, 1, 0);
-  status += training_start(fit->training);
-  if (status != 0) {
-    return 1;
-  }
-  size_t order[] = {0, 1, 2, 3};
-  const struct training_loop loop = {
-    .example_count = 4,
-    .batch_size = 4,
-    .order = order,
-    .add_example = add_example,
-    .compute_loss = compute_loss,
-    .context = fit,
-  };
-  enum training_end end = training_run(fit->training, &loop);
-  return (end == TRAINING_END_COMPLETE) ? 0 : 1;
+  return sum / 4.0;
 }
 
 int main(void) {
-  const struct training_settings settings = {
-    .learning_rate = 0.05,
-    .weight_decay = 0.01,
+  struct line line = {.weight = 0.0, .bias = 0.0};
+
+  // The list of the model. A library with a model has a function that fills it.
+  const struct parameter_block blocks[] = {
+    {.name = "weight", .values = &line.weight, .gradient = &line.d_weight, .count = 1, .takes_decay = true},
+    {.name = "bias", .values = &line.bias, .gradient = &line.d_bias, .count = 1, .takes_decay = false},
+  };
+  struct training_settings settings = {
+    .optimizer = adamw_default_settings(),
+    .gradient_limit = PARAMETER_NO_LIMIT,
+    .batch_size = 4,
     .patience = 20,
     .max_epochs = 5000,
   };
-  struct fit fit = {.training = training_create(&settings)};
-  int status = train(&fit);
-  training_destroy(fit.training);
-  if (status != 0) {
-    fprintf(stderr, "The training failed.\n");
+  settings.optimizer.learning_rate = 0.05;
+  const struct training_examples examples = {
+    .count = 4,
+    .run_example = run_example,
+    .compute_loss = compute_loss,
+    .context = &line,
+    .keeps_order = true,
+  };
+  struct training *training = NULL;
+  enum training_status status = training_create(blocks, 2, &settings, &examples, &training);
+  if (status == TRAINING_OK) {
+    status = training_run(training, NULL);
+  }
+  training_destroy(&training);
+  if (status != TRAINING_OK) {
+    const char *reason = training_status_text(status);
+    fprintf(stderr, "Error: %s\n", reason);
     return EXIT_FAILURE;
   }
-  printf("weight: %.6f, bias: %.6f\n", fit.line.weight, fit.line.bias);
+  printf("weight: %.6f, bias: %.6f\n", line.weight, line.bias);
   return EXIT_SUCCESS;
 }
 ```
-
-`main()` doesn't ask whether `training_create()` gave a training: every other call
-refuses NULL, so `train()` fails then.
 
 It prints:
 
@@ -258,97 +220,114 @@ It prints:
 weight: 1.998740, bias: 1.001891
 ```
 
+With smaller batches, the order matters. Then the program starts a generator, such as
+`struct prng prng = prng_start(7);`, and writes `.prng = &prng` in place of `.keeps_order = true`.
+
 ### Compiling
 
 Save an example as `my_program.c`, and link it with the libraries:
 
 ```bash
-gcc -o my_program my_program.c -ltraining -ladamw -lallocator -llogger -lm
-```
-
-With the static library, its file comes before the libraries that it needs:
-
-```bash
-gcc -o my_program my_program.c libtraining.a -ladamw -lallocator -llogger -lm
+gcc -o my_program my_program.c -ltraining -ladamw -lparameter -lprng -lallocator -lm
 ```
 
 ## API
 
-Each function is described in [`include/training.h`](include/training.h).
+[`include/training.h`](include/training.h) has all that a simple program needs:
 
 | Function | What it does |
 |---|---|
-| `struct training* training_create(const struct training_settings *settings)` | Creates a training with no groups, copying the settings; NULL for bad settings or when the memory is missing. |
-| `void training_destroy(struct training *training)` | Frees the training; NULL does nothing. The parameters stay the caller's. |
-| `int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay)` | Adds a group of `parameter_count` parameters; 1 means it takes the settings' weight decay, 0 means it steps with 0. |
-| `int training_start(struct training *training)` | Completes the list and allocates everything the training needs; after it, no group can be added. |
-| `double* training_begin_gradient(struct training *training, int group_index)` | Begins the gradient of one example for the group, counted from 0 in the order the groups were added, and gives the buffer to write it into. Every value of it is 0, so you write only the others. NULL while the group's last gradient isn't added yet. |
-| `int training_add_gradient(struct training *training, int group_index)` | Adds the gradient that was begun to the group's sum. |
-| `int training_step(struct training *training, double divisor)` | Divides each sum by `divisor`, and takes one AdamW step on each group. Every group needs the same number of gradients. The next batch starts at 0. A refused step can be taken again when the batch is complete. A step that fails, because a gradient or a parameter is outside the limits of `adamw_step()`, moves no group and ends the training. |
-| `int training_has_failed(const struct training *training)` | Whether a step has failed, which ends the training: it tells a failed step from a refused one, for both of which `training_step()` returns 1. |
-| `const double* training_last_step_gradient(const struct training *training, int group_index)` | Gives the gradient that the last step took for the group, until the next batch begins. NULL when there is none, which is no error. |
-| `int training_goes_on(const struct training *training)` | Whether another epoch comes: 1 from the start on, and 0 once there were `max_epochs` epochs, or `patience` epochs without a better loss, or a failed step, or the finish. Gradients and steps are still taken after the last epoch, but no epoch can keep them. |
-| `int training_add_epoch(struct training *training, double loss)` | Counts one epoch with its held-out loss and keeps a copy of the parameters when the loss is strictly below every earlier one; 0 on success, 1 on a refusal. In the middle of a batch it is refused, and counts as an epoch that isn't better: complete the batch first. An epoch without a step is counted like every other. |
-| `int training_finish_with_best(struct training *training)` | Gives the model the best epoch's parameters back, bit for bit, and ends the training: gradients, steps and epochs are refused then; 0 on success, 1 when no epoch was the best or the call is refused. |
-| `enum training_end training_run(struct training *training, const struct training_loop *loop)` | Runs the epochs with their batches until no epoch is left, and gives the model the best parameters back. It says how the training ended. |
-| `enum training_end training_run_batch(struct training *training, const struct training_loop *loop, size_t first, size_t count)` | Takes `count` examples from the place `first` of the loop's order as one batch, with its step, and counts no epoch: for a check of the gradients, or for your own loop. |
-| `int training_count_parameters(const struct training *training)` | How many parameters all groups have; 0 for NULL or no groups. |
+| `enum training_status training_check_settings(const struct training_settings *settings)` | tells whether a training takes some settings, and if not, why |
+| `enum training_status training_create(const struct parameter_block *blocks, size_t block_count, const struct training_settings *settings, const struct training_examples *examples, struct training **training_out)` | makes a training for the parameters of a model. It keeps a copy of the list, of the settings and of the examples |
+| `void training_destroy(struct training **training)` | frees a training, and sets your pointer to `NULL`. The parameters stay as they are |
+| `enum training_status training_run(struct training *training, struct training_error *error_out)` | runs the epochs until none is left, and ends with the parameters of the best one. `error_out` receives where it stopped, or is `NULL` |
+| `struct training_progress training_measure_progress(const struct training *training)` | tells how many epochs there were, which one was the best, and its loss |
 
-`struct training_settings` has four fields: `learning_rate`, above 0 and at most
-1e100; `weight_decay`, 0 or more, and below 1 when it is multiplied by the
-learning rate; `patience` and `max_epochs`, each at least 1. `struct training` is
-opaque:
-the library keeps the groups, the sums, the gradient buffers and the AdamW
-states, and frees them all in `training_destroy()`.
+[`include/training_steps.h`](include/training_steps.h) is for a program that does more:
 
-`struct training_loop` says what the two functions of the loop work with:
+| Function | What it does |
+|---|---|
+| `bool training_has_epoch_left(const struct training *training)` | tells whether another epoch comes |
+| `enum training_status training_run_epoch(struct training *training, struct training_error *error_out)` | runs one epoch: all examples, with a step after each batch, and the loss |
+| `enum training_status training_finish_with_best(struct training *training)` | gives the model the best parameters back, and ends the training |
+| `enum training_status training_run_batch(struct training *training, size_t first, size_t count, struct training_error *error_out)` | takes some examples as one batch, with its step. No epoch is counted |
+| `enum training_status training_average_batch(struct training *training, size_t first, size_t count, struct training_error *error_out)` | puts the mean gradient of some examples into the model, and takes no step |
+| `enum training_status training_set_learning_rate(struct training *training, double learning_rate)` | changes the learning rate, from the next step on |
+| `enum training_status training_take_snapshot(const struct training *training, struct training_snapshot *snapshot)` | copies everything that a training knows into arrays of yours |
+| `enum training_status training_restore_snapshot(struct training *training, const struct training_snapshot *snapshot)` | puts a snapshot back |
+
+The settings, which `struct training_settings` has:
+
+| Field | What it is | Limits |
+|---|---|---|
+| `optimizer` | the settings of AdamW. Begin with `adamw_default_settings()` | those of `adamw_check_settings()` |
+| `gradient_limit` | the largest length of the mean gradient of a batch. A longer one is made shorter | above 0, or `PARAMETER_NO_LIMIT` |
+| `batch_size` | how many examples a batch has. The last one of an epoch has what is left | at least 1 |
+| `patience` | after how many epochs without a better loss the training stops | at least 1, or `TRAINING_NO_LIMIT` |
+| `max_epochs` | how many epochs there are at most | at least 1 |
+
+What the program gives in `struct training_examples`:
 
 | Field | What it is |
 |---|---|
-| `example_count` | How many examples an epoch has, at least 1. |
-| `batch_size` | How many of them a batch has, at least 1. The last batch has what is left. |
-| `order` | The examples in the order in which they come. Your program fills it before the first call, for instance with 0, 1, 2 and so on. |
-| `add_example` | Your function that adds the gradient of one example to each group, and says what the example adds to the divisor of the step: 1.0 for the mean over the examples. |
-| `compute_loss` | Your function that computes the loss on the held-out examples after each epoch. |
-| `shuffle` | Your function that puts the order in a new one before each epoch; NULL leaves it as it is. |
-| `context` | Your own data, which each of the three functions gets. |
+| `count` | how many examples there are |
+| `run_example` | your function for one example. It writes the gradient into the model, tells how many losses the gradient belongs to, and says `TRAINING_ANSWER_ADD`, `TRAINING_ANSWER_LEAVE_OUT` or `TRAINING_ANSWER_STOP` |
+| `compute_loss` | your function for the loss after each epoch, on examples that the training doesn't learn from |
+| `context` | your own data, which both functions get |
+| `prng` | the generator that shuffles the examples |
+| `keeps_order` | `true` when the examples keep their order, and there is no generator |
 
-`enum training_end` says how a batch or a whole training ended:
+[`include/training_status_codes.h`](include/training_status_codes.h) has every status, and
+`training_status_text()`, which gives the sentence for one:
 
-| Value | What it means |
+| Status | When |
 |---|---|
-| `TRAINING_END_COMPLETE` | Everything was done. It is 0. |
-| `TRAINING_END_REFUSED` | The call was refused, and none of your functions was called. |
-| `TRAINING_END_EXAMPLE_FAILED` | `add_example` returned something else than 0, or gave a divisor that is not finite or not positive. |
-| `TRAINING_END_STEP_FAILED` | The step failed: a gradient or a parameter is outside the limits of `adamw_step()`. No parameter has moved by it, and the training is over. |
-| `TRAINING_END_LOSS_FAILED` | `compute_loss` returned something else than 0, or left the training in the middle of a batch. |
-| `TRAINING_END_NO_BEST_EPOCH` | No epoch had a finite loss, so there are no best parameters. |
-| `TRAINING_END_STEP_REFUSED` | The step was refused: the examples left a group without a gradient, with another number of them, or with one that was begun and not added, or their divisors have an infinite sum. |
+| `TRAINING_OK` | it is done |
+| `TRAINING_BAD_ARGUMENT` | a pointer is `NULL`, a count or a limit is 0, or two arrays share memory |
+| `TRAINING_NO_MEMORY` | there isn't enough memory |
+| `TRAINING_BAD_OPTIMIZER` | the optimizer doesn't take its settings |
+| `TRAINING_BAD_LIST` | the list of the parameters isn't complete, or a block has no gradient |
+| `TRAINING_BUSY` | one of your functions called the training that is at work |
+| `TRAINING_EXAMPLE_FAILED` | `run_example` said so, or it told no number of losses |
+| `TRAINING_NO_EXAMPLE` | your program left every example out |
+| `TRAINING_STEP_FAILED` | a parameter or a value of the gradient is outside the limits of `adamw_step()` |
+| `TRAINING_NO_BEST_EPOCH` | no epoch had a finite loss, so there are no best parameters |
+| `TRAINING_NO_EPOCH_LEFT` | the training has ended, or its last epoch was there |
+| `TRAINING_WRONG_FORM`, `TRAINING_NOT_FINITE` | a snapshot is of another training, or its numbers can't be right |
 
-After an example, a step or a loss has failed, `training_finish_with_best()` still gives the model
-the best parameters back, if an epoch was the best. Otherwise `training_destroy()` is all that is
-left.
+The parameters and their gradients belong to the model, and have to stay where they are as long as
+the training is used. Several threads can work at the same time, each with a training and a model of
+its own.
 
 ## How it is built
 
-Each file of `src/` is one part, and each one calls only those above it:
+Each file of `src/` is one part:
 
-| File | What it does |
+| File | Its part |
 |---|---|
-| `refusal.c` | logs why a call is refused |
-| `arguments.c` | looks at what a caller gives: the settings, a group, the divisor of a step, a loop |
-| `group.c` | has one group: its memory, the sum of its gradients, its step and its best parameters |
-| `state.c` | knows how far a training is: started, finished, ended by a failed step, or in the middle of a batch |
-| `setup.c` | makes a training: creates it, adds its groups, starts it and frees it |
-| `batch.c` | takes the gradients of a batch, and its step |
-| `epoch.c` | counts the epochs, says when to stop, and brings the best parameters back |
-| `loop.c` | runs one batch, or a whole training, with the functions of `batch.c` and `epoch.c` |
+| `status_codes.c` | the sentence for each status |
+| `setup.c` | the life of a training: its settings, its memory and its end |
+| `progress.c` | how far a training is: whether another epoch comes, and which one is the best |
+| `batch.c` | one batch: the gradients of its examples, their mean, and the step |
+| `epoch.c` | the epochs: their order, their batches and their loss |
+| `single_batch.c` | the batches that a program takes itself |
+| `snapshot.c` | a training that is stopped, and goes on later |
 
-So `training_step()` in `batch.c` asks `state.c` if the training still learns, and `arguments.c` if
-the divisor is a right one. What only this call needs, it looks at itself: each group has the same
-number of gradients, and none is waiting. When one of the answers is no, `refusal.c` logs why, and
-the call returns 1. Then `group.c` divides the sum of each group, and asks libadamw for each of them
-if it takes the step. Only when every answer is yes, the first group moves.
+`state.h` has what a training keeps, and what the files call of each other.
+
+This is the way of `training_run()`:
+
+1. While an epoch is left, it shuffles the examples and takes them in batches.
+2. For each example of a batch, it sets the gradient of the model to 0, calls `run_example`, and
+   adds the gradient to a sum.
+3. It writes the sum, divided by the number of losses, back into the model. libparameter limits it,
+   and libadamw takes the step.
+4. After the last batch, it calls `compute_loss`. When the loss is the best one so far, it copies
+   the parameters.
+5. At the end, the model gets that copy back.
+
+An epoch that fails counts as one that isn't better. So a mistake that repeats in each epoch uses up
+the patience, and a loop that looks at no status ends.
 
 ## Upgrading
 

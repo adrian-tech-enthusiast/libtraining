@@ -6,6 +6,6 @@ authors:
   - family-names: Morelos
     given-names: Adrián
     website: https://github.com/adrian-tech-enthusiast
-version: 2.3.0
+version: 3.0.0
 license: Apache-2.0
 repository-code: https://github.com/adrian-tech-enthusiast/libtraining

@@ -14,19 +14,21 @@
 */
 
 /**
- * @file training_loop_unit_tests.h
- * @brief The tests of a batch and of a whole training that the library runs.
+ * @file batch_unit_tests.h
+ * @brief The unit tests of one batch: its mean gradient, and its step.
  */
 
-#ifndef TRAINING_LOOP_UNIT_TESTS_H
-#define TRAINING_LOOP_UNIT_TESTS_H
+#ifndef BATCH_UNIT_TESTS_H
+#define BATCH_UNIT_TESTS_H
+
+#include <stddef.h>
 
 /**
- * Run the tests of a batch and of a whole training that the library runs.
+ * Run the unit tests of one batch: its mean gradient, and its step.
  *
- * @return int
- *   EXIT_SUCCESS when all of them passed, otherwise EXIT_FAILURE.
+ * @return size_t
+ *   The number of failed checks.
  */
-int run_training_loop_unit_tests(void);
+size_t run_batch_unit_tests(void);
 
-#endif // TRAINING_LOOP_UNIT_TESTS_H
+#endif // BATCH_UNIT_TESTS_H

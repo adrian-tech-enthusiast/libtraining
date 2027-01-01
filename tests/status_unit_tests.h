@@ -14,20 +14,21 @@
 */
 
 /**
- * @file training_epoch_unit_tests.h
- * @brief The tests of the epochs, for the test program.
+ * @file status_unit_tests.h
+ * @brief The unit tests of training_status_text().
  */
 
-#ifndef TRAINING_EPOCH_UNIT_TESTS_H
-#define TRAINING_EPOCH_UNIT_TESTS_H
+#ifndef STATUS_UNIT_TESTS_H
+#define STATUS_UNIT_TESTS_H
+
+#include <stddef.h>
 
 /**
- * Run the tests of the epochs: when the training stops, and which parameters come
- * back at the end.
+ * Run the unit tests of training_status_text().
  *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ * @return size_t
+ *   The number of failed checks.
  */
-int run_training_epoch_unit_tests(void);
+size_t run_status_unit_tests(void);
 
-#endif // TRAINING_EPOCH_UNIT_TESTS_H
+#endif // STATUS_UNIT_TESTS_H

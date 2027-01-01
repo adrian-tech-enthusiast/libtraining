@@ -14,26 +14,21 @@
 */
 
 /**
- * @file refusal.c
- * @brief Log why a call is refused, and give the answer of the refused call.
+ * @file setup_unit_tests.h
+ * @brief The unit tests of how a training is made, and how it ends.
  */
 
-#include <logger.h>
-#include "refusal.h"
+#ifndef SETUP_UNIT_TESTS_H
+#define SETUP_UNIT_TESTS_H
 
-/** {@inheritdoc} */
-void training_internal_log_refusal(const char *reason) {
-  logger_log(LOGGER_ERROR, "training", reason);
-}
+#include <stddef.h>
 
-/** {@inheritdoc} */
-int training_internal_refuse(const char *reason) {
-  training_internal_log_refusal(reason);
-  return 1;
-}
+/**
+ * Run the unit tests of how a training is made, and how it ends.
+ *
+ * @return size_t
+ *   The number of failed checks.
+ */
+size_t run_setup_unit_tests(void);
 
-/** {@inheritdoc} */
-int training_internal_answer_no(const char *reason) {
-  training_internal_log_refusal(reason);
-  return 0;
-}
+#endif // SETUP_UNIT_TESTS_H

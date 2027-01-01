@@ -14,20 +14,17 @@
 */
 
 /**
- * @file training_order_unit_tests.h
- * @brief The tests of the order of the calls, for the test program.
+ * @file test_snapshot.c
+ * @brief A snapshot with room for the training of the test program.
  */
 
-#ifndef TRAINING_ORDER_UNIT_TESTS_H
-#define TRAINING_ORDER_UNIT_TESTS_H
+#include <adamw.h>
+#include "../include/training_steps.h"
+#include "test_program.h"
+#include "test_snapshot.h"
 
-/**
- * Run the tests of the order of the calls: what is refused before the start, after
- * the finish, after a failed step, and between two steps.
- *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
- */
-int run_training_order_unit_tests(void);
-
-#endif // TRAINING_ORDER_UNIT_TESTS_H
+/** {@inheritdoc} */
+void prepare_snapshot(struct test_snapshot *room) {
+  const struct adamw_snapshot optimizer = {.first_moments = room->values[2], .second_moments = room->values[3], .value_count = PROGRAM_VALUES};
+  room->snapshot = (struct training_snapshot){.optimizer = optimizer, .parameters = room->values[0], .best_parameters = room->values[1], .order = room->order, .example_count = PROGRAM_EXAMPLES};
+}
