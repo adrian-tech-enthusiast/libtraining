@@ -83,12 +83,12 @@ Only the tests need [libtest](https://github.com/adrian-tech-enthusiast/libtest)
 
 The newest version is on the
 [releases page](https://github.com/adrian-tech-enthusiast/libtraining/releases).
-Install the four libraries above first. These commands then install version 3.0.0:
+Install the four libraries above first. These commands then install version 3.0.1:
 
 1. Download the library and its three headers:
 
    ```bash
-   VERSION=v3.0.0
+   VERSION=v3.0.1
    sudo curl -fL https://github.com/adrian-tech-enthusiast/libtraining/releases/download/$VERSION/libtraining.so.3 -o /usr/local/lib/libtraining.so.3
    sudo ln -sf libtraining.so.3 /usr/local/lib/libtraining.so
    for header in training training_steps training_status_codes; do
