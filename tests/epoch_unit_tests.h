@@ -14,19 +14,19 @@
 */
 
 /**
- * @file training_loop_unit_tests.h
- * @brief The tests of a batch and of a whole training that the library runs.
+ * @file epoch_unit_tests.h
+ * @brief The unit tests of the epochs, and the best one.
  */
 
-#ifndef TRAINING_LOOP_UNIT_TESTS_H
-#define TRAINING_LOOP_UNIT_TESTS_H
+#ifndef EPOCH_UNIT_TESTS_H
+#define EPOCH_UNIT_TESTS_H
 
 /**
- * Run the tests of a batch and of a whole training that the library runs.
+ * Run the unit tests of the epochs, and the best one.
  *
  * @return int
- *   EXIT_SUCCESS when all of them passed, otherwise EXIT_FAILURE.
+ *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
  */
-int run_training_loop_unit_tests(void);
+int run_epoch_unit_tests(void);
 
-#endif // TRAINING_LOOP_UNIT_TESTS_H
+#endif // EPOCH_UNIT_TESTS_H

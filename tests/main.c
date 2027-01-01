@@ -15,47 +15,34 @@
 
 /**
  * @file main.c
- * @brief The test program: it runs every group of tests.
+ * @brief The unit tests of libtraining.
  */
 
-#include <stddef.h>
-#include <stdlib.h>
-#include <allocator_counter.h>
+#include <allocator_counter_groups.h>
 #include <test.h>
 #include "allocation_unit_tests.h"
-#include "refusal_log.h"
-#include "training_epoch_unit_tests.h"
-#include "training_loop_unit_tests.h"
-#include "training_order_unit_tests.h"
-#include "training_setup_unit_tests.h"
-#include "training_step_unit_tests.h"
+#include "batch_unit_tests.h"
+#include "epoch_unit_tests.h"
+#include "loop_unit_tests.h"
+#include "setup_unit_tests.h"
+#include "snapshot_unit_tests.h"
+#include "status_unit_tests.h"
 
 /**
- * Run every group of tests.
+ * Run every group. A group that leaves a block of memory or an open file fails.
  *
  * @return int
- *   EXIT_SUCCESS when all of them passed, otherwise EXIT_FAILURE.
+ *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
  */
 int main(void) {
-  struct allocator_counter *counter = allocator_counter_of_program();
-  if (allocator_counter_install(counter) != 0) {
-    // The program ends with a failure anyway.
-    (void)unit_test_report("the counter", 0, "it stands before malloc()");
-    return EXIT_FAILURE;
-  }
-  if (refusal_log_start() != 0) {
-    // The program ends with a failure anyway.
-    (void)unit_test_report("the log", 0, "it keeps the messages");
-    return EXIT_FAILURE;
-  }
   static const struct unit_test_group groups[] = {
-    {"setting up a training", run_training_setup_unit_tests},
-    {"the order of the calls", run_training_order_unit_tests},
-    {"the gradients and the step", run_training_step_unit_tests},
-    {"the epochs", run_training_epoch_unit_tests},
-    {"the whole training", run_training_loop_unit_tests},
+    {"how a training is made, and how it ends", run_setup_unit_tests},
+    {"one batch", run_batch_unit_tests},
+    {"the epochs, and the best one", run_epoch_unit_tests},
+    {"whole trainings, and what stops them", run_loop_unit_tests},
+    {"a training that goes on later", run_snapshot_unit_tests},
+    {"the sentence for each status", run_status_unit_tests},
     {"missing memory", run_allocation_unit_tests},
   };
-  size_t group_count = sizeof(groups) / sizeof(groups[0]);
-  return unit_test_run_groups(groups, group_count, allocator_counter_blocks_of_context, counter);
+  return allocator_counter_run_groups(groups, sizeof(groups) / sizeof(groups[0]));
 }

@@ -15,171 +15,172 @@
 
 /**
  * @file state.h
- * @brief What a training holds, and how far it is: started, finished, ended by a failed step,
- *   or in the middle of a batch.
- *
- * Only the library's own files use it.
+ * @brief What a training consists of, and what its files share.
  */
 
 #ifndef STATE_H
 #define STATE_H
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <adamw.h>
+#include <parameter.h>
 #include "../include/training.h"
-#include "group.h"
 
 /**
- * The training: its settings and its groups, in the order they were added.
+ * A training. It owns its arrays and its optimizer. The model and the generator belong to the
+ * program.
  */
 struct training {
 
   /**
-   * The settings, copied at create.
+   * The settings, which were checked. Those of the optimizer are its own from the start on, so
+   * nobody reads them here.
    *
    * @var struct training_settings settings.
    */
   struct training_settings settings;
 
   /**
-   * The groups, in the order `training_add_group()` took them; NULL with no groups.
+   * The examples, which were checked.
    *
-   * @var struct training_group *groups.
+   * @var struct training_examples examples.
    */
-  struct training_group *groups;
+  struct training_examples examples;
 
   /**
-   * How many groups there are.
+   * A copy of the list of the parameters.
    *
-   * @var size_t group_count.
+   * @var struct parameter_block *blocks.
    */
-  size_t group_count;
+  struct parameter_block *blocks;
 
   /**
-   * How many groups the array holds room for.
+   * How many blocks it has.
    *
-   * @var size_t group_capacity.
+   * @var size_t block_count.
    */
-  size_t group_capacity;
+  size_t block_count;
 
   /**
-   * 1 once `training_start()` has allocated everything.
+   * How many parameters all blocks have together.
    *
-   * @var int is_started.
+   * @var size_t value_count.
    */
-  int is_started;
+  size_t value_count;
 
   /**
-   * How many epochs `training_add_epoch()` has counted.
+   * The optimizer, for the same list.
    *
-   * @var int epoch_count.
+   * @var struct adamw *optimizer.
    */
-  int epoch_count;
+  struct adamw *optimizer;
 
   /**
-   * How many epochs since the best loss have been counted.
+   * The sum of the gradients of a batch, block after block.
    *
-   * @var int epochs_since_best.
+   * @var double *gradient_sum.
    */
-  int epochs_since_best;
+  double *gradient_sum;
 
   /**
-   * The best held-out loss so far, +infinity before the first epoch.
+   * The parameters of the best epoch, block after block.
    *
-   * @var double best_loss.
+   * @var double *best_parameters.
    */
-  double best_loss;
+  double *best_parameters;
 
   /**
-   * 1 once an epoch has been the best.
+   * The examples in the order in which they come.
    *
-   * @var int has_best.
+   * @var size_t *order.
    */
-  int has_best;
+  size_t *order;
 
   /**
-   * 1 once `training_finish_with_best()` has restored the best parameters.
+   * How many epochs there were, and which one was the best.
    *
-   * @var int is_finished.
+   * @var struct training_progress progress.
    */
-  int is_finished;
+  struct training_progress progress;
 
   /**
-   * 1 once a step has failed, which ends the training.
+   * True when the model has the best parameters back.
    *
-   * @var int has_failed_step.
+   * @var bool has_ended.
    */
-  int has_failed_step;
+  bool has_ended;
+
+  /**
+   * True while the functions of the program may be called.
+   *
+   * @var bool is_at_work.
+   */
+  bool is_at_work;
 };
 
 /**
- * Tell whether a call may read what the start allocated, and log why not: the training is
- * started. This is the first of three questions. Each one asks the one before it, and then for
- * one thing more.
- *
- * @param const struct training *training
- *   The training; NULL is refused.
- *
- * @return int
- *   1 when it may, otherwise 0.
- */
-int training_internal_reading_is_allowed(const struct training *training);
-
-/**
- * Tell whether a call may bring the best parameters back, and log why not: the training is
- * started, and not finished.
- *
- * @param const struct training *training
- *   The training; NULL is refused.
- *
- * @return int
- *   1 when it may, otherwise 0.
- */
-int training_internal_restoring_is_allowed(const struct training *training);
-
-/**
- * Tell whether a training still takes gradients, steps and epochs, and log why not: it is
- * started, not finished, and no step has failed. This is the strictest of the three.
- *
- * @param const struct training *training
- *   The training; NULL is refused.
- *
- * @return int
- *   1 when it does, otherwise 0.
- */
-int training_internal_learning_is_allowed(const struct training *training);
-
-/**
- * Tell the same as `training_internal_learning_is_allowed()`, and log nothing.
+ * Give the error of a run that hasn't failed.
  *
  * @param const struct training *training
  *   The training, or NULL.
  *
- * @return int
- *   1 when it still learns, otherwise 0.
+ * @return struct training_error
+ *   Its epoch, and nothing else: SIZE_MAX and NaN. Without a training, the epoch is SIZE_MAX too.
  */
-int training_internal_still_learns(const struct training *training);
+struct training_error training_internal_no_error(const struct training *training);
 
 /**
- * Tell whether a group has a gradient that was begun and not added yet.
+ * Tell whether a call may change a training now.
  *
  * @param const struct training *training
+ *   The training, or NULL.
+ *
+ * @return enum training_status
+ *   TRAINING_OK, TRAINING_BAD_ARGUMENT without a training, TRAINING_BUSY, or
+ *   TRAINING_NO_EPOCH_LEFT when it has ended.
+ */
+enum training_status training_internal_check_turn(const struct training *training);
+
+/**
+ * Take some examples as one batch: the mean of their gradients stands in the model then.
+ *
+ * @param struct training *training
  *   The training.
+ * @param size_t first
+ *   The place of the first example in the order.
+ * @param size_t count
+ *   How many there are. They are all there.
+ * @param struct training_error *error
+ *   Receives the example that failed.
  *
- * @return int
- *   1 when a gradient is waiting, otherwise 0.
+ * @return enum training_status
+ *   TRAINING_OK, TRAINING_EXAMPLE_FAILED, or TRAINING_NO_EXAMPLE when the program left all of them
+ *   out.
  */
-int training_internal_has_waiting_gradient(const struct training *training);
+enum training_status training_internal_average(struct training *training, size_t first, size_t count, struct training_error *error);
 
 /**
- * Tell whether no batch is open, and log why one is: a gradient has had no step yet. It would
- * count for the next batch.
+ * Take one step with the gradient that stands in the model.
  *
- * @param const struct training *training
- *   The training, started.
+ * @param struct training *training
+ *   The training.
+ * @param struct training_error *error
+ *   Receives the value that the optimizer refused.
  *
- * @return int
- *   1 when none is open, otherwise 0.
+ * @return enum training_status
+ *   TRAINING_OK or TRAINING_STEP_FAILED.
  */
-int training_internal_leaving_batch_is_allowed(const struct training *training);
+enum training_status training_internal_step(struct training *training, struct training_error *error);
+
+/**
+ * Count an epoch, and keep a copy of the parameters when it is the best one so far.
+ *
+ * @param struct training *training
+ *   The training.
+ * @param double loss
+ *   The loss of the epoch. NaN and the infinities are never the best.
+ */
+void training_internal_count_epoch(struct training *training, double loss);
 
 #endif // STATE_H

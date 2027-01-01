@@ -15,14 +15,14 @@
 
 /**
  * @file allocation_unit_tests.h
- * @brief The tests of a training without memory, for the test program.
+ * @brief The unit tests of missing memory.
  */
 
 #ifndef ALLOCATION_UNIT_TESTS_H
 #define ALLOCATION_UNIT_TESTS_H
 
 /**
- * Run the tests of missing memory: each request of the library fails in turn.
+ * Run the unit tests of missing memory.
  *
  * @return int
  *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.

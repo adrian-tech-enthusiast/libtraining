@@ -2,6 +2,50 @@
 
 What a program has to change for each new major version of libtraining, with the newest first.
 
+## From version 2 to version 3
+
+The compiler reports each call that has to change. A training with the same examples in the same
+order gives the same bits as before.
+
+| Version 2 | Version 3 |
+|---|---|
+| `training_create(&settings)`, `training_add_group()` for each group, and `training_start()` | `training_create(blocks, block_count, &settings, &examples, &training)`, with the list of the model's parameters |
+| `learning_rate` and `weight_decay` in the settings | `.optimizer = adamw_default_settings()`, and then `settings.optimizer.learning_rate = 0.05;` |
+| `struct training_loop`, and an array with the order | `struct training_examples`, which goes to `training_create()`. The library has the order |
+| a function that shuffles | the generator itself: `.prng = &prng`. Or `.keeps_order = true` |
+| `add_example(context, example, &divisor)`, with `training_begin_gradient()` and `training_add_gradient()` for each group | `run_example(example, &loss_count, context)`, which writes the gradient into the model. It gives an `enum training_answer` |
+| `compute_loss(context, epoch, &loss)` | `compute_loss(context)`, which gives the loss itself. `training_measure_progress()` has the epoch |
+| `training_goes_on()` | `training_has_epoch_left()` |
+| a loop with `training_step()` and `training_add_epoch()` | a loop with `training_run_epoch()` |
+| `training_run_batch(training, &loop, first, count)` | `training_run_batch(training, first, count, &error)` |
+| `training_last_step_gradient()` | the gradient stands in the model after `training_run_batch()`, and `training_average_batch()` gives it without a step |
+| `training_has_failed()` | the status of the call |
+| `training_count_parameters()` | `parameter_count_values()` of libparameter |
+| `enum training_end` | `enum training_status` |
+| `training_destroy(training);` | `training_destroy(&training);`, which sets `training` to `NULL` |
+
+**Look at these yourself,** because the compiler says nothing:
+
+| What | Version 2 | Version 3 |
+|---|---|---|
+| a comparison of an answer with 1 | found each refusal | finds only `TRAINING_BAD_ARGUMENT`. Compare with `TRAINING_OK` |
+| a failed step | ended the training for good | the training can go on, and the epoch counts as one that isn't better |
+| a loss that can't be calculated | stopped the training | is NaN: the epoch is never the best one, and the training goes on |
+| the number of losses of an example | was a divisor, and could be 0.5 | is a whole number, at least 1 |
+| a learning rate of 0 | was refused | is taken: no parameter moves |
+| the reason of a refusal | went to liblogger | is the status, and `struct training_error`. Nothing is logged |
+| the gradient in the model | belonged to the program | is set to 0 before each example, and has the mean of the batch afterwards |
+
+Build your program again, also when it calls nothing that has changed: it asks for the file
+`libtraining.so.3` then, and one that was built with version 3 never starts with another main
+version.
+
+Version 3 needs version 4 of [liballocator](https://github.com/adrian-tech-enthusiast/liballocator),
+of [libprng](https://github.com/adrian-tech-enthusiast/libprng) and of
+[libadamw](https://github.com/adrian-tech-enthusiast/libadamw), and version 1 of
+[libparameter](https://github.com/adrian-tech-enthusiast/libparameter). It doesn't need liblogger
+any more.
+
 ## From version 1 to version 2
 
 A training whose calls were all right gives the same bits as before. Five
