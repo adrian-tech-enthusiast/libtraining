@@ -59,7 +59,7 @@ static bool has_arrays(const struct training_snapshot *snapshot) {
  *
  * @param const struct training_snapshot *snapshot
  *   The snapshot, with its sizes checked.
- * @param struct allocator_block *arrays_out
+ * @param struct allocator_block arrays_out[static SNAPSHOT_ARRAY_COUNT]
  *   Receives the SNAPSHOT_ARRAY_COUNT arrays.
  */
 static void list_arrays(const struct training_snapshot *snapshot, struct allocator_block arrays_out[static SNAPSHOT_ARRAY_COUNT]) {

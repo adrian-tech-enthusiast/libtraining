@@ -376,7 +376,8 @@ static void spoil_arrays(struct training_snapshot *snapshot, struct test_program
     snapshot->optimizer.second_moments = program->gradient;
   }
   if (mistake == MISTAKE_MODEL_ORDER) {
-    snapshot->order = (size_t *)(void *)program->gradient;
+    void *gradient = program->gradient;
+    snapshot->order = gradient;
   }
 }
 
@@ -560,15 +561,27 @@ static int check_mistakes(void) {
   for (size_t i = 0; i < sizeof(number_cases) / sizeof(number_cases[0]); i++) {
     failures += check_refused_restore(&number_cases[i], &expected);
   }
+  training_destroy(&training);
+  return failures;
+}
+
+/**
+ * Check that both functions refuse a call without a training, and one without a snapshot.
+ *
+ * @return int
+ *   The number of failed checks.
+ */
+static int check_missing_pointers(void) {
+  struct test_program program;
+  start_program(&program);
+  struct training *training = create_ordered_training(&program, false);
   struct test_snapshot room;
   prepare_snapshot(&room);
   enum training_status take_status = training_take_snapshot(NULL, &room.snapshot);
   enum training_status restore_status = training_restore_snapshot(NULL, &room.snapshot);
-  failures += unit_test_report("a snapshot without a training", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT, "both functions refuse it");
-  restore_status = training_restore_snapshot(training, NULL);
-  training_destroy(&training);
-  training = create_ordered_training(&expected, false);
+  int failures = unit_test_report("a snapshot without a training", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT, "both functions refuse it");
   take_status = training_take_snapshot(training, NULL);
+  restore_status = training_restore_snapshot(training, NULL);
   training_destroy(&training);
   return failures + unit_test_report("a training without a snapshot", take_status == TRAINING_BAD_ARGUMENT && restore_status == TRAINING_BAD_ARGUMENT, "both functions refuse it");
 }
@@ -579,5 +592,6 @@ int run_snapshot_unit_tests(void) {
   failures += check_first_snapshot();
   failures += check_new_beginning();
   failures += check_mistakes();
+  failures += check_missing_pointers();
   return (failures == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
