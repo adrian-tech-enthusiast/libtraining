@@ -26,6 +26,7 @@
 #include <string.h>
 #include <adamw.h>
 #include <allocator.h>
+#include <allocator_arrays.h>
 #include <num.h>
 #include <parameter.h>
 #include <prng.h>
@@ -80,6 +81,27 @@ static bool are_examples_complete(const struct training_examples *examples) {
 }
 
 /**
+ * How many arrays of numbers a training has.
+ */
+#define ARRAY_COUNT 3
+
+/**
+ * List the arrays of numbers of a training with their sizes. They are made and freed with this
+ * list, so another array needs one line here. The copy of the program's list holds no numbers, and
+ * stands beside it.
+ *
+ * @param struct training *training
+ *   The training, whose numbers of examples and values are set.
+ * @param struct allocator_array arrays_out[static ARRAY_COUNT]
+ *   Receives the list.
+ */
+static void list_arrays(struct training *training, struct allocator_array arrays_out[static ARRAY_COUNT]) {
+  arrays_out[0] = (struct allocator_array){.sizes = &training->order, .count = training->examples.count};
+  arrays_out[1] = (struct allocator_array){.doubles = &training->gradient_sum, .count = training->value_count};
+  arrays_out[2] = (struct allocator_array){.doubles = &training->best_parameters, .count = training->value_count};
+}
+
+/**
  * Ask for the arrays of a training, and fill the ones that have a first value.
  *
  * @param struct training *training
@@ -88,17 +110,14 @@ static bool are_examples_complete(const struct training_examples *examples) {
  *   The list of the program.
  *
  * @return enum training_status
- *   TRAINING_OK or TRAINING_NO_MEMORY. The training keeps the arrays that there were.
+ *   TRAINING_OK or TRAINING_NO_MEMORY. training_destroy() frees what there was.
  */
 static enum training_status create_arrays(struct training *training, const struct parameter_block *blocks) {
   training->blocks = allocator_allocate_zeroed(training->block_count, sizeof(*training->blocks));
-  training->order = allocator_allocate_zeroed(training->examples.count, sizeof(*training->order));
-  training->gradient_sum = allocator_allocate_zeroed(training->value_count, sizeof(*training->gradient_sum));
-  training->best_parameters = allocator_allocate_zeroed(training->value_count, sizeof(*training->best_parameters));
-  if (training->blocks == NULL || training->order == NULL) {
-    return TRAINING_NO_MEMORY;
-  }
-  if (training->gradient_sum == NULL || training->best_parameters == NULL) {
+  struct allocator_array arrays[ARRAY_COUNT];
+  list_arrays(training, arrays);
+  enum allocator_status status = allocator_create_arrays(arrays, ARRAY_COUNT);
+  if (training->blocks == NULL || status != ALLOCATOR_OK) {
     return TRAINING_NO_MEMORY;
   }
   memcpy(training->blocks, blocks, training->block_count * sizeof(*blocks));
@@ -191,10 +210,10 @@ void training_destroy(struct training **training) {
     return;
   }
   adamw_destroy(&(*training)->optimizer);
+  struct allocator_array arrays[ARRAY_COUNT];
+  list_arrays(*training, arrays);
+  allocator_free_arrays(arrays, ARRAY_COUNT);
   allocator_free((*training)->blocks);
-  allocator_free((*training)->order);
-  allocator_free((*training)->gradient_sum);
-  allocator_free((*training)->best_parameters);
   allocator_free(*training);
   *training = NULL;
 }
