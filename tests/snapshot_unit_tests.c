@@ -24,7 +24,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <parameter.h>
 #include <prng.h>
 #include <test.h>
 #include <test_arrays.h>
