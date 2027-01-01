@@ -14,20 +14,17 @@
 */
 
 /**
- * @file training_step_unit_tests.h
- * @brief The tests of the gradients and the step, for the test program.
+ * @file test_snapshot.c
+ * @brief A snapshot with room for the training of the test program.
  */
 
-#ifndef TRAINING_STEP_UNIT_TESTS_H
-#define TRAINING_STEP_UNIT_TESTS_H
+#include <adamw.h>
+#include "../include/training_steps.h"
+#include "test_program.h"
+#include "test_snapshot.h"
 
-/**
- * Run the tests of a running training: the gradients, the step and its results, and
- * the gradient of the last step.
- *
- * @return int
- *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
- */
-int run_training_step_unit_tests(void);
-
-#endif // TRAINING_STEP_UNIT_TESTS_H
+/** {@inheritdoc} */
+void prepare_snapshot(struct test_snapshot *room) {
+  const struct adamw_snapshot optimizer = {.first_moments = room->values[2], .second_moments = room->values[3], .value_count = PROGRAM_VALUES};
+  room->snapshot = (struct training_snapshot){.optimizer = optimizer, .parameters = room->values[0], .best_parameters = room->values[1], .order = room->order, .example_count = PROGRAM_EXAMPLES};
+}

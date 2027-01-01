@@ -15,263 +15,186 @@
 
 /**
  * @file setup.c
- * @brief Make a training: create it, add its groups, start it, and free it.
+ * @brief The life of a training: its settings, its memory and its end.
  */
 
-#include <limits.h>
+#include <float.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <adamw.h>
 #include <allocator.h>
+#include <num.h>
+#include <parameter.h>
+#include <prng.h>
 #include "../include/training.h"
-#include "arguments.h"
-#include "group.h"
-#include "refusal.h"
 #include "state.h"
 
 /**
- * What this file assumes about the machine. A compiler that has it otherwise stops here
- * with the message.
+ * What the library assumes about the machine. A compiler that has it otherwise stops here with the
+ * message.
  */
-_Static_assert(INT_MAX == 2147483647, "libtraining needs an int of 32 bits: it counts the values of a group");
+_Static_assert(DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024, "libtraining needs the usual double of 64 bits (IEEE 754): its results depend on how that rounds");
+
+/** {@inheritdoc} */
+enum training_status training_check_settings(const struct training_settings *settings) {
+  if (settings == NULL) {
+    return TRAINING_BAD_ARGUMENT;
+  }
+  if (adamw_check_settings(&settings->optimizer) != ADAMW_OK) {
+    return TRAINING_BAD_OPTIMIZER;
+  }
+
+  if (isnan(settings->gradient_limit) || settings->gradient_limit <= 0.0) {
+    return TRAINING_BAD_ARGUMENT;
+  }
+  bool has_counts = (settings->batch_size > 0 && settings->patience > 0 && settings->max_epochs > 0);
+  return has_counts ? TRAINING_OK : TRAINING_BAD_ARGUMENT;
+}
 
 /**
- * Set the first state of a training: no groups, not started, no epoch counted.
+ * Tell whether a training can work with these examples.
+ *
+ * @param const struct training_examples *examples
+ *   The examples, or NULL.
+ *
+ * @return bool
+ *   true when it can; otherwise false.
+ */
+static bool are_examples_complete(const struct training_examples *examples) {
+  if (examples == NULL || examples->count == 0) {
+    return false;
+  }
+  if (examples->run_example == NULL || examples->compute_loss == NULL) {
+    return false;
+  }
+  if (examples->prng == NULL) {
+    return examples->keeps_order;
+  }
+
+  // The shuffle of one entry draws nothing. It is refused for a generator that nobody started.
+  size_t entry = 0;
+  return !examples->keeps_order && prng_shuffle_sizes(examples->prng, &entry, 1) == PRNG_OK;
+}
+
+/**
+ * Ask for the arrays of a training, and fill the ones that have a first value.
  *
  * @param struct training *training
- *   The training.
- * @param const struct training_settings *settings
- *   The settings to copy, valid.
+ *   The training, with its sizes.
+ * @param const struct parameter_block *blocks
+ *   The list of the program.
+ *
+ * @return enum training_status
+ *   TRAINING_OK or TRAINING_NO_MEMORY. The training keeps the arrays that there were.
  */
-static void initialize(struct training *training, const struct training_settings *settings) {
+static enum training_status create_arrays(struct training *training, const struct parameter_block *blocks) {
+  training->blocks = allocator_allocate_zeroed(training->block_count, sizeof(*training->blocks));
+  training->order = allocator_allocate_zeroed(training->examples.count, sizeof(*training->order));
+  training->gradient_sum = allocator_allocate_zeroed(training->value_count, sizeof(*training->gradient_sum));
+  training->best_parameters = allocator_allocate_zeroed(training->value_count, sizeof(*training->best_parameters));
+  if (training->blocks == NULL || training->order == NULL) {
+    return TRAINING_NO_MEMORY;
+  }
+  if (training->gradient_sum == NULL || training->best_parameters == NULL) {
+    return TRAINING_NO_MEMORY;
+  }
+  memcpy(training->blocks, blocks, training->block_count * sizeof(*blocks));
+  num_fill_places(training->order, training->examples.count);
+  return TRAINING_OK;
+}
+
+/**
+ * Give a training its optimizer and its arrays.
+ *
+ * @param struct training *training
+ *   The training, with its settings and examples, which were checked.
+ * @param const struct parameter_block *blocks
+ *   The list of the program.
+ * @param size_t block_count
+ *   How many blocks it has.
+ *
+ * @return enum training_status
+ *   TRAINING_OK, TRAINING_BAD_LIST or TRAINING_NO_MEMORY. The training keeps what there was.
+ */
+static enum training_status start(struct training *training, const struct parameter_block *blocks, size_t block_count) {
+  training->block_count = block_count;
+  if (parameter_count_values(blocks, block_count, &training->value_count) != PARAMETER_OK) {
+    return TRAINING_BAD_LIST;
+  }
+  enum adamw_status status = adamw_create(blocks, block_count, &training->settings.optimizer, &training->optimizer);
+  if (status == ADAMW_NO_MEMORY) {
+    return TRAINING_NO_MEMORY;
+  }
+
+  // The settings were checked before, so the optimizer can refuse only the list.
+  if (status != ADAMW_OK) {
+    return TRAINING_BAD_LIST;
+  }
+  return create_arrays(training, blocks);
+}
+
+/**
+ * Make a training from what the program chose, which was checked.
+ *
+ * @param const struct parameter_block *blocks
+ *   The list of the program.
+ * @param size_t block_count
+ *   How many blocks it has.
+ * @param const struct training_settings *settings
+ *   The settings.
+ * @param const struct training_examples *examples
+ *   The examples.
+ * @param struct training **training_out
+ *   Receives the training, or NULL when it can't be made.
+ *
+ * @return enum training_status
+ *   TRAINING_OK, TRAINING_BAD_LIST or TRAINING_NO_MEMORY.
+ */
+static enum training_status make_training(const struct parameter_block *blocks, size_t block_count, const struct training_settings *settings, const struct training_examples *examples, struct training **training_out) {
+  struct training *training = allocator_allocate_zeroed(1, sizeof(*training));
+  if (training == NULL) {
+    return TRAINING_NO_MEMORY;
+  }
   training->settings = *settings;
-  training->groups = NULL;
-  training->group_count = 0;
-  training->group_capacity = 0;
-  training->is_started = 0;
-  training->epoch_count = 0;
-  training->epochs_since_best = 0;
-  training->best_loss = INFINITY;
-  training->has_best = 0;
-  training->is_finished = 0;
-  training->has_failed_step = 0;
-}
-
-/**
- * Allocate a training in its first state.
- *
- * @param const struct training_settings *settings
- *   The settings, valid.
- *
- * @return struct training*
- *   The training, or NULL when the memory is missing, which is logged.
- */
-static struct training* create_initialized(const struct training_settings *settings) {
-  struct training *training = allocator_allocate(1, sizeof(*training));
-  if (training == NULL) {
-    training_internal_log_refusal(TRAINING_INTERNAL_NO_MEMORY);
-    return NULL;
+  training->examples = *examples;
+  training->progress = (struct training_progress){.epoch_count = 0, .best_epoch = SIZE_MAX, .best_loss = NAN};
+  enum training_status status = start(training, blocks, block_count);
+  if (status != TRAINING_OK) {
+    training_destroy(&training);
   }
-  initialize(training, settings);
-  return training;
+  *training_out = training;
+  return status;
 }
 
 /** {@inheritdoc} */
-struct training* training_create(const struct training_settings *settings) {
-  if (!training_internal_settings_are_valid(settings)) {
-    return NULL;
+enum training_status training_create(const struct parameter_block *blocks, size_t block_count, const struct training_settings *settings, const struct training_examples *examples, struct training **training_out) {
+  if (training_out == NULL) {
+    return TRAINING_BAD_ARGUMENT;
   }
-  return create_initialized(settings);
-}
-
-/**
- * Free the workspace of every group. The groups stay in the list.
- *
- * @param struct training *training
- *   The training.
- */
-static void free_workspaces(struct training *training) {
-  for (size_t i = 0; i < training->group_count; i++) {
-    training_internal_group_free_workspace(&training->groups[i]);
+  *training_out = NULL;
+  enum training_status status = training_check_settings(settings);
+  if (status != TRAINING_OK) {
+    return status;
   }
+  if (blocks == NULL || !are_examples_complete(examples)) {
+    return TRAINING_BAD_ARGUMENT;
+  }
+  return make_training(blocks, block_count, settings, examples, training_out);
 }
 
 /** {@inheritdoc} */
-void training_destroy(struct training *training) {
-  if (training == NULL) {
+void training_destroy(struct training **training) {
+  if (training == NULL || *training == NULL || (*training)->is_at_work) {
     return;
   }
-  free_workspaces(training);
-  allocator_free(training->groups);
-  allocator_free(training);
-}
-
-/** {@inheritdoc} */
-int training_count_parameters(const struct training *training) {
-  // NULL and a training with no groups both count as 0.
-  if (training == NULL) {
-    return 0;
-  }
-  int total = 0;
-  for (size_t i = 0; i < training->group_count; i++) {
-    total = total + training->groups[i].parameter_count;
-  }
-  return total;
-}
-
-/**
- * Tell whether an int still holds the number of all parameters when a group
- * joins.
- *
- * @param const struct training *training
- *   The training.
- * @param int parameter_count
- *   The number of parameter values in the new group, at least 1.
- *
- * @return int
- *   1 when it does, otherwise 0.
- */
-static int parameters_fit_an_int(const struct training *training, int parameter_count) {
-  int remaining_count = INT_MAX - training_count_parameters(training);
-  return parameter_count <= remaining_count;
-}
-
-/**
- * Tell whether an array shares a value with a group that was added before.
- *
- * @param const struct training *training
- *   The training.
- * @param const double *parameters
- *   The array.
- * @param int parameter_count
- *   How many values it holds.
- *
- * @return int
- *   1 when it does, otherwise 0.
- */
-static int has_group_that_overlaps(const struct training *training, const double *parameters, int parameter_count) {
-  for (size_t i = 0; i < training->group_count; i++) {
-    if (training_internal_group_overlaps(&training->groups[i], parameters, parameter_count)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/**
- * Tell whether `training_add_group()` may add this group, and log why not.
- *
- * @param const struct training *training
- *   The training; NULL is refused.
- * @param const double *parameters
- *   The group's parameters.
- * @param int parameter_count
- *   The number of parameter values in the group.
- * @param int use_weight_decay
- *   The decay flag of the group.
- *
- * @return int
- *   1 when it may, otherwise 0.
- */
-static int add_group_is_allowed(const struct training *training, const double *parameters, int parameter_count, int use_weight_decay) {
-  if (training == NULL) {
-    return training_internal_answer_no(TRAINING_INTERNAL_NO_TRAINING);
-  }
-  if (!training_internal_group_values_are_valid(parameters, parameter_count, use_weight_decay)) {
-    return 0;
-  }
-  if (training->is_started != 0) {
-    return training_internal_answer_no(TRAINING_INTERNAL_ALREADY_STARTED);
-  }
-  if (!parameters_fit_an_int(training, parameter_count)) {
-    return training_internal_answer_no("total would pass INT_MAX");
-  }
-  if (has_group_that_overlaps(training, parameters, parameter_count)) {
-    return training_internal_answer_no("parameters overlap a group");
-  }
-  return 1;
-}
-
-/**
- * Append a group to the list, which has room for it.
- *
- * @param struct training *training
- *   The training.
- * @param double *parameters
- *   The group's parameters.
- * @param int parameter_count
- *   The number of parameter values in the group.
- * @param int use_weight_decay
- *   The decay flag of the group.
- */
-static void append_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
-  struct training_group *new_group = &training->groups[training->group_count];
-  training_internal_group_initialize(new_group, parameters, parameter_count, use_weight_decay);
-  training->group_count = training->group_count + 1;
-}
-
-/** {@inheritdoc} */
-int training_add_group(struct training *training, double *parameters, int parameter_count, int use_weight_decay) {
-  if (!add_group_is_allowed(training, parameters, parameter_count, use_weight_decay)) {
-    return 1;
-  }
-  struct training_group *groups = allocator_make_room(training->groups, training->group_count, &training->group_capacity, sizeof(*groups));
-  if (groups == NULL) {
-    return training_internal_refuse(TRAINING_INTERNAL_NO_MEMORY);
-  }
-  training->groups = groups;
-  append_group(training, parameters, parameter_count, use_weight_decay);
-  return 0;
-}
-
-/**
- * Tell whether `training_start()` may start this training, and log why not.
- *
- * @param const struct training *training
- *   The training; NULL is refused.
- *
- * @return int
- *   1 when it may, otherwise 0.
- */
-static int start_is_allowed(const struct training *training) {
-  if (training == NULL) {
-    return training_internal_answer_no(TRAINING_INTERNAL_NO_TRAINING);
-  }
-  if (training->is_started != 0) {
-    return training_internal_answer_no(TRAINING_INTERNAL_ALREADY_STARTED);
-  }
-  if (training->group_count == 0) {
-    return training_internal_answer_no("no groups");
-  }
-  return 1;
-}
-
-/**
- * Allocate the workspace of every group, or of none.
- *
- * @param struct training *training
- *   The training.
- *
- * @return int
- *   0 on success, 1 when the memory is missing. No group has a workspace then.
- */
-static int allocate_workspaces(struct training *training) {
-  for (size_t i = 0; i < training->group_count; i++) {
-    if (training_internal_group_allocate_workspace(&training->groups[i], &training->settings) != 0) {
-      free_workspaces(training);
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/** {@inheritdoc} */
-int training_start(struct training *training) {
-  if (!start_is_allowed(training)) {
-    return 1;
-  }
-  if (allocate_workspaces(training) != 0) {
-    return training_internal_refuse(TRAINING_INTERNAL_NO_MEMORY);
-  }
-  training->is_started = 1;
-  return 0;
+  adamw_destroy(&(*training)->optimizer);
+  allocator_free((*training)->blocks);
+  allocator_free((*training)->order);
+  allocator_free((*training)->gradient_sum);
+  allocator_free((*training)->best_parameters);
+  allocator_free(*training);
+  *training = NULL;
 }

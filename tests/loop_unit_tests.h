@@ -14,30 +14,19 @@
 */
 
 /**
- * @file case_name.c
- * @brief The names of checks that are made for several cases.
+ * @file loop_unit_tests.h
+ * @brief The unit tests of whole trainings, and what stops them.
  */
 
-#include <stdio.h>
-#include "case_name.h"
+#ifndef LOOP_UNIT_TESTS_H
+#define LOOP_UNIT_TESTS_H
 
-/** {@inheritdoc} */
-struct case_name case_name_with_part(const char *check, const char *name) {
-  struct case_name case_name;
-  (void)snprintf(case_name.text, sizeof(case_name.text), "%s: %s", check, name);
-  return case_name;
-}
+/**
+ * Run the unit tests of whole trainings, and what stops them.
+ *
+ * @return int
+ *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
+ */
+int run_loop_unit_tests(void);
 
-/** {@inheritdoc} */
-struct case_name case_name_with_number(const char *check, int number) {
-  struct case_name case_name;
-  (void)snprintf(case_name.text, sizeof(case_name.text), "%s %d", check, number);
-  return case_name;
-}
-
-/** {@inheritdoc} */
-struct case_name case_name_with_group(const char *check, int group_index) {
-  struct case_name case_name;
-  (void)snprintf(case_name.text, sizeof(case_name.text), "%s, the values of group %d", check, group_index);
-  return case_name;
-}
+#endif // LOOP_UNIT_TESTS_H

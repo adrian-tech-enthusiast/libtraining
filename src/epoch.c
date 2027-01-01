@@ -15,157 +15,108 @@
 
 /**
  * @file epoch.c
- * @brief Count the epochs, say when to stop, keep the parameters of the best epoch, and bring
- *   them back.
+ * @brief The epochs: their order, their batches and their loss.
  */
 
 #include <math.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <num.h>
+#include <prng.h>
 #include "../include/training.h"
-#include "group.h"
-#include "refusal.h"
+#include "../include/training_steps.h"
 #include "state.h"
 
 /**
- * Tell whether an epoch is left: fewer than `max_epochs` epochs have been
- * counted, and fewer than `patience` epochs since the best loss.
+ * Go over all examples once, with a step after each batch. A batch without an example has no step.
  *
- * @param const struct training *training
+ * @param struct training *training
  *   The training.
+ * @param struct training_error *error
+ *   Receives where it stopped.
  *
- * @return int
- *   1 when an epoch is left, otherwise 0.
+ * @return enum training_status
+ *   TRAINING_OK, or what failed. TRAINING_NO_EXAMPLE when there was no step at all.
  */
-static int has_epoch_left(const struct training *training) {
-  if (training->epoch_count >= training->settings.max_epochs) {
-    return 0;
+static enum training_status run_batches(struct training *training, struct training_error *error) {
+  size_t example_count = training->examples.count;
+  enum training_status epoch_status = TRAINING_NO_EXAMPLE;
+  size_t first = 0;
+  while (first < example_count) {
+    size_t count = num_smaller_size(training->settings.batch_size, example_count - first);
+    enum training_status status = training_internal_average(training, first, count, error);
+    if (status == TRAINING_OK) {
+      status = training_internal_step(training, error);
+      epoch_status = status;
+    }
+    if (status != TRAINING_OK && status != TRAINING_NO_EXAMPLE) {
+      return status;
+    }
+    first += count;
   }
-  if (training->epochs_since_best >= training->settings.patience) {
-    return 0;
+  return epoch_status;
+}
+
+/**
+ * Run one epoch, and count it.
+ *
+ * @param struct training *training
+ *   The training, which is at work.
+ * @param struct training_error *error
+ *   Receives where it stopped.
+ *
+ * @return enum training_status
+ *   TRAINING_OK, or what failed.
+ */
+static enum training_status run_epoch(struct training *training, struct training_error *error) {
+  enum training_status status = TRAINING_OK;
+  if (!training->examples.keeps_order && prng_shuffle_sizes(training->examples.prng, training->order, training->examples.count) != PRNG_OK) {
+    status = TRAINING_BAD_ARGUMENT;
   }
-  return 1;
+  if (status == TRAINING_OK) {
+    status = run_batches(training, error);
+  }
+
+  // An epoch that failed counts too, without a loss. So the loop of a program that looks at no
+  // status has an end.
+  double loss = NAN;
+  if (status == TRAINING_OK) {
+    loss = training->examples.compute_loss(training->examples.context);
+  }
+  training_internal_count_epoch(training, loss);
+  return status;
 }
 
 /** {@inheritdoc} */
-int training_goes_on(const struct training *training) {
-  return training_internal_still_learns(training) && has_epoch_left(training);
-}
-
-/**
- * Tell whether a training takes another epoch, and log why not.
- *
- * @param const struct training *training
- *   The training; NULL is refused.
- *
- * @return int
- *   1 when it does, otherwise 0.
- */
-static int add_epoch_is_allowed(const struct training *training) {
-  if (!training_internal_learning_is_allowed(training)) {
-    return 0;
+enum training_status training_run_epoch(struct training *training, struct training_error *error_out) {
+  struct training_error error = training_internal_no_error(training);
+  enum training_status status = training_internal_check_turn(training);
+  if (status == TRAINING_OK && !training_has_epoch_left(training)) {
+    status = TRAINING_NO_EPOCH_LEFT;
   }
-  if (!has_epoch_left(training)) {
-    return training_internal_answer_no("no epochs left");
+  if (status == TRAINING_OK) {
+    training->is_at_work = true;
+    status = run_epoch(training, &error);
+    training->is_at_work = false;
   }
-  return 1;
-}
-
-/**
- * Tell whether a loss is the best so far.
- *
- * An infinite loss and one that is not a number never are, and an equal loss is
- * not better.
- *
- * @param const struct training *training
- *   The training.
- * @param double loss
- *   The loss of the epoch.
- *
- * @return int
- *   1 when it is, otherwise 0.
- */
-static int loss_is_best(const struct training *training, double loss) {
-  return isfinite(loss) && loss < training->best_loss;
-}
-
-/**
- * Keep a copy of every group's parameters as the best ones.
- *
- * @param struct training *training
- *   The training, started.
- */
-static void save_best_parameters(struct training *training) {
-  for (size_t i = 0; i < training->group_count; i++) {
-    training_internal_group_save_parameters(&training->groups[i]);
+  if (error_out != NULL) {
+    *error_out = error;
   }
-}
-
-/**
- * Give every group the copy of its best parameters back.
- *
- * @param struct training *training
- *   The training, with a best epoch.
- */
-static void restore_best_parameters(struct training *training) {
-  for (size_t i = 0; i < training->group_count; i++) {
-    training_internal_group_restore_parameters(&training->groups[i]);
-  }
-}
-
-/**
- * Count an epoch that is the best so far, and keep its parameters.
- *
- * @param struct training *training
- *   The training, started, with an epoch left.
- * @param double loss
- *   The loss of the epoch.
- */
-static void count_best_epoch(struct training *training, double loss) {
-  training->epoch_count = training->epoch_count + 1;
-  training->epochs_since_best = 0;
-  training->best_loss = loss;
-  training->has_best = 1;
-  save_best_parameters(training);
-}
-
-/**
- * Count an epoch that isn't better than the best one.
- *
- * @param struct training *training
- *   The training, started, with an epoch left. So no count passes its limit.
- */
-static void count_other_epoch(struct training *training) {
-  training->epoch_count = training->epoch_count + 1;
-  training->epochs_since_best = training->epochs_since_best + 1;
+  return status;
 }
 
 /** {@inheritdoc} */
-int training_add_epoch(struct training *training, double loss) {
-  if (!add_epoch_is_allowed(training)) {
-    return 1;
+enum training_status training_run(struct training *training, struct training_error *error_out) {
+  struct training_error error = training_internal_no_error(training);
+  enum training_status status = training_internal_check_turn(training);
+  while (status == TRAINING_OK && training_has_epoch_left(training)) {
+    status = training_run_epoch(training, &error);
   }
-  if (!training_internal_leaving_batch_is_allowed(training)) {
-    // It counts, so that the loop of a caller who looks at no status ends.
-    count_other_epoch(training);
-    return 1;
+  if (status == TRAINING_OK) {
+    status = training_finish_with_best(training);
   }
-  if (loss_is_best(training, loss)) {
-    count_best_epoch(training, loss);
-  } else {
-    count_other_epoch(training);
+  if (error_out != NULL) {
+    *error_out = error;
   }
-  return 0;
-}
-
-/** {@inheritdoc} */
-int training_finish_with_best(struct training *training) {
-  if (!training_internal_restoring_is_allowed(training)) {
-    return 1;
-  }
-  if (training->has_best == 0) {
-    return training_internal_refuse("no best epoch");
-  }
-  restore_best_parameters(training);
-  training->is_finished = 1;
-  return 0;
+  return status;
 }

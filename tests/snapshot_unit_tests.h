@@ -14,20 +14,19 @@
 */
 
 /**
- * @file training_setup_unit_tests.h
- * @brief The tests of the setup, for the test program.
+ * @file snapshot_unit_tests.h
+ * @brief The unit tests of a training that is stopped, and goes on later.
  */
 
-#ifndef TRAINING_SETUP_UNIT_TESTS_H
-#define TRAINING_SETUP_UNIT_TESTS_H
+#ifndef SNAPSHOT_UNIT_TESTS_H
+#define SNAPSHOT_UNIT_TESTS_H
 
 /**
- * Run the tests of what comes before the first gradient: the settings, the groups,
- * the count of the parameters, and the start.
+ * Run the unit tests of a training that is stopped, and goes on later.
  *
  * @return int
  *   EXIT_SUCCESS when every check passed, otherwise EXIT_FAILURE.
  */
-int run_training_setup_unit_tests(void);
+int run_snapshot_unit_tests(void);
 
-#endif // TRAINING_SETUP_UNIT_TESTS_H
+#endif // SNAPSHOT_UNIT_TESTS_H
