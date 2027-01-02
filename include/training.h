@@ -356,7 +356,7 @@ void training_destroy(struct training **training);
  * @param struct training *training
  *   The training.
  * @param struct training_error *error_out
- *   Receives where it stopped; NULL when nobody asks.
+ *   Receives where it stopped. It may be NULL.
  *
  * @return enum training_status
  *   TRAINING_OK when the model has the parameters of the best epoch. TRAINING_BAD_ARGUMENT without
