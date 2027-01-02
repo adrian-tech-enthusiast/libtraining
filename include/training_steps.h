@@ -120,7 +120,7 @@ bool training_has_epoch_left(const struct training *training);
  * @param struct training *training
  *   The training.
  * @param struct training_error *error_out
- *   Receives where it stopped; NULL when nobody asks.
+ *   Receives where it stopped. It may be NULL.
  *
  * @return enum training_status
  *   What training_run() gives for one epoch, or TRAINING_NO_EPOCH_LEFT.
@@ -154,7 +154,7 @@ enum training_status training_finish_with_best(struct training *training);
  * @param size_t count
  *   How many examples the batch has, at least 1.
  * @param struct training_error *error_out
- *   Receives where it stopped; NULL when nobody asks.
+ *   Receives where it stopped. It may be NULL.
  *
  * @return enum training_status
  *   TRAINING_OK. TRAINING_BAD_ARGUMENT without a training, and for a batch that is empty or goes
@@ -176,7 +176,7 @@ enum training_status training_run_batch(struct training *training, size_t first,
  * @param size_t count
  *   How many examples there are, at least 1.
  * @param struct training_error *error_out
- *   Receives where it stopped; NULL when nobody asks.
+ *   Receives where it stopped. It may be NULL.
  *
  * @return enum training_status
  *   What training_run_batch() gives, without TRAINING_STEP_FAILED.
