@@ -24,9 +24,9 @@
 const char* training_status_text(enum training_status status) {
   switch (status) {
     case TRAINING_OK:
-      return "It is done.";
+      return "It worked.";
     case TRAINING_BAD_ARGUMENT:
-      return "A pointer is NULL, a count or a limit is 0, or two arrays share memory.";
+      return "The call is wrong: a pointer is NULL, a count or a limit is 0, or two arrays share memory.";
     case TRAINING_NO_MEMORY:
       return "There is not enough memory.";
     case TRAINING_BAD_OPTIMIZER:
@@ -50,6 +50,6 @@ const char* training_status_text(enum training_status status) {
     case TRAINING_NOT_FINITE:
       return "A number of the snapshot is NaN or infinite.";
     default:
-      return "This isn't a status of libtraining.";
+      return "This number is no status of libtraining.";
   }
 }

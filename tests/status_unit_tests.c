@@ -54,8 +54,8 @@ struct status_test {
  * Every status, and the numbers right before and behind them, which are none.
  */
 static const struct status_test status_tests[] = {
-  {"the sentence for TRAINING_OK", TRAINING_OK, "It is done."},
-  {"the sentence for TRAINING_BAD_ARGUMENT", TRAINING_BAD_ARGUMENT, "A pointer is NULL, a count or a limit is 0, or two arrays share memory."},
+  {"the sentence for TRAINING_OK", TRAINING_OK, "It worked."},
+  {"the sentence for TRAINING_BAD_ARGUMENT", TRAINING_BAD_ARGUMENT, "The call is wrong: a pointer is NULL, a count or a limit is 0, or two arrays share memory."},
   {"the sentence for TRAINING_NO_MEMORY", TRAINING_NO_MEMORY, "There is not enough memory."},
   {"the sentence for TRAINING_BAD_OPTIMIZER", TRAINING_BAD_OPTIMIZER, "The optimizer doesn't take its settings."},
   {"the sentence for TRAINING_BAD_LIST", TRAINING_BAD_LIST, "The list of the parameters isn't complete."},
@@ -67,8 +67,8 @@ static const struct status_test status_tests[] = {
   {"the sentence for TRAINING_NO_EPOCH_LEFT", TRAINING_NO_EPOCH_LEFT, "The training has no epoch left, or it has ended."},
   {"the sentence for TRAINING_WRONG_FORM", TRAINING_WRONG_FORM, "The snapshot is of another training, or its numbers don't fit together."},
   {"the sentence for TRAINING_NOT_FINITE", TRAINING_NOT_FINITE, "A number of the snapshot is NaN or infinite."},
-  {"the sentence for the number behind them", (enum training_status)(TRAINING_NOT_FINITE + 1), "This isn't a status of libtraining."},
-  {"the sentence for the number before them", (enum training_status)-1, "This isn't a status of libtraining."},
+  {"the sentence for the number behind them", (enum training_status)(TRAINING_NOT_FINITE + 1), "This number is no status of libtraining."},
+  {"the sentence for the number before them", (enum training_status)-1, "This number is no status of libtraining."},
 };
 
 /** {@inheritdoc} */
